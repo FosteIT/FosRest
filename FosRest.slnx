@@ -12,5 +12,6 @@
   </Folder>
   <Folder Name="/tools/">
     <Project Path="tools/FosRest.Compare/FosRest.Compare.csproj" />
+    <Project Path="tools/FosRest.CompareModules/FosRest.CompareModules.csproj" />
   </Folder>
 </Solution>

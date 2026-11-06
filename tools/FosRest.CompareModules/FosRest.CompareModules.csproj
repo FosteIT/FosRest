@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    Runs the PowerShell generator's modules and the C# generator's modules side by side - each in its own runspace,
+    every engine pointed at a local recording server - and compares their cmdlets' parameters and the HTTP requests
+    and output of every Get/New/Set/Remove cmdlet. References no FosRest assembly on purpose: the binary FosRest.Engine
+    module it imports must be the only copy loaded.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="Microsoft.PowerShell.SDK" Version="7.6.9" />
+  </ItemGroup>
+</Project>

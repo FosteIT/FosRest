@@ -27,7 +27,7 @@ PowerShell implementation above stays until the C# one reaches parity.
 |---|---|---|
 | `src/FosRest.Engine` | NuGet package `FosRest.Engine`: engines, sessions and auth, paging, errors | done |
 | `src/FosRest.Engine.PowerShell` | the `FosRest.Engine` PowerShell module (binary), and the base every generated module's cmdlets build on | done |
-| `src/FosRest.Generator`, `src/FosRest.Generator.Cli` | the `fosrest` dotnet tool: spec in, a client library and a binary module per API out, driven by a product JSON | next |
+| `src/FosRest.Generator`, `src/FosRest.Generator.Cli` | the `fosrest` dotnet tool: spec in, a client library and a binary module per API out, driven by a product JSON | Graph and Azure (OpenAPI top-level, Swagger, Azure catalog) done and compared against the PowerShell generator, see [docs/comparison.md](docs/comparison.md); OData `$metadata`, JSON-RPC and the other FosRest.Modules families next |
 
 Needs the .NET 10 SDK to build. The libraries target `net8.0`, so the modules run on PowerShell 7.4 and later
 (Windows PowerShell 5.1 is not supported).
