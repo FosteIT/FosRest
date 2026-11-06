@@ -1,0 +1,294 @@
+using System.Text.Json.Nodes;
+using FosRest.Generator.Azure;
+using FosRest.Generator.Drafting;
+using FosRest.Generator.Model;
+using FosRest.Generator.Specs;
+
+namespace FosRest.Generator.Products;
+
+/// <summary>A resource found during discovery, before drafting.</summary>
+public sealed class Candidate
+{
+    public required string Service { get; init; }
+    public required string Module { get; init; }
+    public required JsonObject Document { get; init; }
+    public required string SpecLabel { get; init; }
+    public required SourceDefinition Source { get; init; }
+    public string? ItemPath { get; init; }
+    public required string ListPath { get; init; }
+    public string? IdParam { get; init; }
+    public string? ApiVersion { get; init; }
+    public required string DefaultNoun { get; init; }
+    public required string Area { get; init; }
+    public string? CollisionNoun { get; init; }
+    public string FinalNoun { get; set; } = "";
+}
+
+public sealed record DraftFailure(string Module, string Noun, string Path, string Error);
+public sealed record NounCollision(string Noun, IReadOnlyList<string> Services);
+
+/// <summary>What drafting a product produced: resource configs by module, and everything that went wrong on the way.</summary>
+public sealed class DraftResult
+{
+    public SortedDictionary<string, List<ResourceConfig>> Modules { get; } = new(StringComparer.OrdinalIgnoreCase);
+    public List<DraftFailure> DiscoveryFailures { get; } = [];
+    public List<DraftFailure> DraftFailures { get; } = [];
+    public List<NounCollision> Collisions { get; } = [];
+    public int CandidateCount { get; set; }
+}
+
+public sealed class DraftOptions
+{
+    /// <summary>The product file's folder: relative spec paths and api-docs resolve against it.</summary>
+    public required string ProductDirectory { get; init; }
+    /// <summary>Where downloaded specs are cached. Default: api-docs beside the product file.</summary>
+    public string? SpecCacheDirectory { get; init; }
+    /// <summary>Where the Azure specs repository clone lives. Default: .cache beside the product file.</summary>
+    public string? AzureRepositoryCache { get; init; }
+    /// <summary>Download specs again.</summary>
+    public bool Update { get; init; }
+    /// <summary>Restrict an Azure catalog to these services (overrides the product's list).</summary>
+    public IReadOnlyList<string>? Services { get; init; }
+    /// <summary>Overrides every source's <see cref="SourceDefinition.DuplicateNouns"/>.</summary>
+    public DuplicateNounRule? DuplicateNouns { get; init; }
+    /// <summary>Draft every candidate, duplicate nouns included - for comparing against another generator, not for building.</summary>
+    public bool KeepDuplicates { get; init; }
+    public int Parallelism { get; init; } = Environment.ProcessorCount;
+    public IDraftLog Log { get; init; } = ConsoleDraftLog.Instance;
+}
+
+/// <summary>Turns a product definition into resource configs: discovery, nouns, cross-service collision resolution, drafting.</summary>
+public static class ProductDrafter
+{
+    public static async Task<DraftResult> DraftAsync(ProductDefinition product, DraftOptions options, CancellationToken ct = default)
+    {
+        var result = new DraftResult();
+        var candidates = new List<Candidate>();
+        foreach (var source in product.Sources)
+            candidates.AddRange(await DiscoverAsync(product, source, options, result, ct));
+        result.CandidateCount = candidates.Count;
+
+        var deduped = Deduplicate(candidates, options.DuplicateNouns);
+        result.Collisions.AddRange(ResolveNouns(deduped));
+        if (options.KeepDuplicates)
+        {
+            // Every duplicate takes the noun its kept counterpart resolved to.
+            var nouns = deduped.ToDictionary(c => (c.Module.ToLowerInvariant(), c.DefaultNoun.ToLowerInvariant()), c => c.FinalNoun);
+            foreach (var c in candidates) c.FinalNoun = nouns[(c.Module.ToLowerInvariant(), c.DefaultNoun.ToLowerInvariant())];
+            deduped = candidates.ToList();
+        }
+
+        var drafted = new System.Collections.Concurrent.ConcurrentDictionary<Candidate, ResourceConfig>();
+        var failures = new System.Collections.Concurrent.ConcurrentBag<(int Order, DraftFailure Failure)>();
+        var order = deduped.Select((c, i) => (c, i)).ToDictionary(x => x.c, x => x.i);
+        await Parallel.ForEachAsync(deduped, new ParallelOptions { MaxDegreeOfParallelism = options.Parallelism, CancellationToken = ct }, (c, _) =>
+        {
+            try { drafted[c] = Draft(product, c, options.Log); }
+            catch (Exception ex) when (ex is InvalidDataException or ArgumentException or InvalidOperationException)
+            {
+                failures.Add((order[c], new DraftFailure(c.Module, c.FinalNoun, c.ItemPath ?? c.ListPath, ex.Message)));
+            }
+            return ValueTask.CompletedTask;
+        });
+        result.DraftFailures.AddRange(failures.OrderBy(f => f.Order).Select(f => f.Failure));
+
+        foreach (var c in deduped)
+        {
+            if (!drafted.TryGetValue(c, out var config)) continue;
+            if (!result.Modules.TryGetValue(c.Module, out var list)) result.Modules[c.Module] = list = [];
+            list.Add(config);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// One candidate per noun within a module. When several spec files define it (Azure services often keep older API
+    /// versions in separate folders), the source's <see cref="DuplicateNounRule"/> picks. Discovery order is kept.
+    /// </summary>
+    internal static List<Candidate> Deduplicate(IReadOnlyList<Candidate> candidates, DuplicateNounRule? rule = null) =>
+        candidates
+            .Select((c, i) => (c, i))
+            .GroupBy(x => (x.c.Module.ToLowerInvariant(), x.c.DefaultNoun.ToLowerInvariant()))
+            .Select(g => (rule ?? g.First().c.Source.DuplicateNouns) == DuplicateNounRule.First
+                ? g.First()
+                : g.OrderByDescending(x => x.c.ApiVersion is { } v && !v.Contains("preview", StringComparison.OrdinalIgnoreCase))
+                    .ThenByDescending(x => x.c.ApiVersion ?? "", StringComparer.Ordinal)
+                    .ThenBy(x => x.i)
+                    .First())
+            .OrderBy(x => x.i)
+            .Select(x => x.c)
+            .ToList();
+
+    /// <summary>
+    /// Sets each candidate's final noun: a default noun produced by more than one service takes the collision noun
+    /// (the service folded in), and so does any noun that qualifying made collide with one nobody flagged.
+    /// </summary>
+    internal static List<NounCollision> ResolveNouns(IReadOnlyList<Candidate> candidates)
+    {
+        var colliding = candidates.GroupBy(c => c.DefaultNoun, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Select(c => c.Service).Distinct(StringComparer.OrdinalIgnoreCase).Count() > 1)
+            .ToList();
+        var collidingNouns = colliding.Select(g => g.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var c in candidates)
+            c.FinalNoun = collidingNouns.Contains(c.DefaultNoun) && c.CollisionNoun is not null ? c.CollisionNoun : c.DefaultNoun;
+        foreach (var group in candidates.GroupBy(c => c.FinalNoun, StringComparer.OrdinalIgnoreCase).Where(g => g.Count() > 1))
+        {
+            foreach (var c in group) if (c.CollisionNoun is not null) c.FinalNoun = c.CollisionNoun;
+        }
+        return colliding.Select(g => new NounCollision(g.Key, g.Select(c => c.Service).Distinct(StringComparer.OrdinalIgnoreCase).ToList())).ToList();
+    }
+
+    private static ResourceConfig Draft(ProductDefinition product, Candidate c, IDraftLog log)
+    {
+        ResourceConfig config;
+        if (c.Source.Kind == SourceKind.OpenApiTopLevel)
+        {
+            config = OpenApiTopLevel.Draft(c.Document, c.ItemPath!, c.ListPath, c.Module, product.Engine.Name, c.Area, c.FinalNoun, c.IdParam!,
+                c.ApiVersion ?? "v1.0", product.Prefix, log);
+        }
+        else
+        {
+            config = SwaggerTopLevel.Draft(c.Document, new SwaggerTopLevel.DraftRequest
+            {
+                ItemPath = c.ItemPath, ListPath = c.ListPath, Module = c.Module, Engine = product.Engine.Name, Area = c.Area, Noun = c.FinalNoun,
+                IdParam = c.IdParam, ApiVersion = c.ApiVersion, Convention = c.Source.Convention, ServerVariableParams = c.Source.ServerVariableParams,
+                Prefix = product.Prefix,
+            }, log);
+        }
+
+        foreach (var p in config.Properties.Where(p => c.Source.RequiredForNew.Contains(p.JsonName, StringComparer.OrdinalIgnoreCase)))
+            p.RequiredForNew = true;
+        return config;
+    }
+
+    private static async Task<List<Candidate>> DiscoverAsync(ProductDefinition product, SourceDefinition source, DraftOptions options, DraftResult result, CancellationToken ct)
+    {
+        var cacheDir = options.SpecCacheDirectory ?? Path.Combine(options.ProductDirectory, "api-docs");
+        var engine = product.Engine.Name;
+
+        if (source.Kind == SourceKind.AzureCatalog)
+        {
+            var repo = AzureSpecCatalog.EnsureRepository(options.AzureRepositoryCache ?? Path.Combine(options.ProductDirectory, ".cache"), options.Update, options.Log.Info);
+            var files = AzureSpecCatalog.List(repo, options.Services ?? source.Services);
+            options.Log.Info($"Catalog: {files.Count} spec file(s).");
+
+            var perFile = new List<Candidate>?[files.Count];
+            await Parallel.ForEachAsync(Enumerable.Range(0, files.Count), new ParallelOptions { MaxDegreeOfParallelism = options.Parallelism, CancellationToken = ct }, async (i, token) =>
+            {
+                var file = files[i];
+                try
+                {
+                    var local = await SpecSource.ResolveAsync(file.RawUrl, cacheDir, file.CacheFileName, options.Update, options.Log.Info, token);
+                    var service = Naming.PascalCase(file.Service);
+                    perFile[i] = FromSwagger(SpecLoader.Load(local), file.Path, source, engine, file.Service, service, file.Version, result);
+                }
+                catch (Exception ex) when (ex is IOException or HttpRequestException or System.Text.Json.JsonException or InvalidDataException)
+                {
+                    lock (result) result.DiscoveryFailures.Add(new DraftFailure("", "", file.Path, ex.Message));
+                }
+            });
+            return perFile.Where(c => c is not null).SelectMany(c => c!).ToList();
+        }
+
+        var spec = source.Spec ?? throw new InvalidDataException($"Source of kind {source.Kind} needs a spec.");
+        if (!SpecSource.IsUrl(spec)) spec = Path.GetFullPath(spec, options.ProductDirectory);
+        var path = await SpecSource.ResolveAsync(spec, cacheDir, source.CacheFile, options.Update, options.Log.Info, ct);
+        var document = SpecLoader.Load(path);
+
+        if (source.Kind == SourceKind.SwaggerTopLevel)
+            return FromSwagger(document, path, source, engine, product.Name, product.Name, source.ApiVersion, result);
+
+        var found = new List<Candidate>();
+        foreach (var p in OpenApiTopLevel.Discover(document).Where(p => p.HasItemPath && (!source.RequirePost || p.HasPost)))
+        {
+            try
+            {
+                found.Add(Make(source, document, path, engine, product.Name, product.Name, null, p.Path + "/{" + p.ItemIdParam + "}", p.Path, p.ItemIdParam, source.ApiVersion ?? "v1.0"));
+            }
+            catch (ArgumentException ex)
+            {
+                result.DiscoveryFailures.Add(new DraftFailure("", "", p.Path, ex.Message));
+            }
+        }
+        return found;
+    }
+
+    private static List<Candidate> FromSwagger(JsonObject document, string label, SourceDefinition source, string engine, string rawService, string service, string? apiVersion, DraftResult result)
+    {
+        var found = new List<Candidate>();
+        foreach (var c in SwaggerTopLevel.Discover(document, source.ScopeTokens))
+        {
+            try
+            {
+                var tag = source.Module.Contains("{Tag}", StringComparison.Ordinal) ? Tag(document, c) : null;
+                found.Add(Make(source, document, label, engine, rawService, service, tag, c.ItemPath, c.ListPath, c.IdParam, apiVersion));
+            }
+            catch (ArgumentException ex)
+            {
+                // One bad path costs only that resource, not the rest of the file.
+                lock (result) result.DiscoveryFailures.Add(new DraftFailure("", "", c.ItemPath ?? c.ListPath, $"{label}: {ex.Message}"));
+            }
+        }
+        return found;
+    }
+
+    private static Candidate Make(SourceDefinition source, JsonObject document, string label, string engine, string rawService, string service, string? tag,
+        string? itemPath, string listPath, string? idParam, string? apiVersion)
+    {
+        var resource = listPath.Split('/')[^1];
+        var singular = Naming.PascalCase(Naming.Singular(resource));
+        string Expand(string template) => template
+            .Replace("{Engine}", engine).Replace("{Service}", service).Replace("{Tag}", tag ?? "Misc")
+            .Replace("{Singular}", singular).Replace("{Resource}", Naming.PascalCase(resource));
+
+        var noun = source.NounFromOperationId ? OperationIdNoun(document, engine, itemPath, listPath) ?? Expand(source.Noun) : Expand(source.Noun);
+        return new Candidate
+        {
+            Service = rawService,
+            Module = Expand(source.Module),
+            Document = document,
+            SpecLabel = label,
+            Source = source,
+            ItemPath = itemPath,
+            ListPath = listPath,
+            IdParam = idParam,
+            ApiVersion = apiVersion,
+            DefaultNoun = noun,
+            CollisionNoun = source.CollisionNoun is null ? null : Expand(source.CollisionNoun),
+            Area = Expand(source.Area),
+        };
+    }
+
+    /// <summary>The first tag of the item (or list) path's first operation that has one, PascalCase.</summary>
+    private static string Tag(JsonObject document, SwaggerCandidate c)
+    {
+        var ops = document.Obj("paths").Prop(c.ItemPath ?? c.ListPath);
+        foreach (var verb in new[] { "get", "patch", "put", "post", "delete" })
+        {
+            if (ops.Prop(verb).Arr("tags") is { Count: > 0 } tags && tags[0].AsString() is { } t) return Naming.PascalCase(t);
+        }
+        return "Misc";
+    }
+
+    /// <summary>
+    /// A noun from the spec's own operationIds, unique by construction: the item path's get/put/delete operationId
+    /// without its verb, or the list path's get/post operationId singularized.
+    /// </summary>
+    private static string? OperationIdNoun(JsonObject document, string engine, string? itemPath, string listPath)
+    {
+        var paths = document.Obj("paths");
+        static string Strip(string id, string verbs) => System.Text.RegularExpressions.Regex.Replace(id, $"^({verbs})", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (itemPath is not null)
+        {
+            foreach (var verb in new[] { "get", "put", "delete" })
+            {
+                if (paths.Prop(itemPath).Prop(verb).Str("operationId") is { Length: > 0 } id) return engine + Strip(id, "get|update|delete|create");
+            }
+        }
+        foreach (var verb in new[] { "get", "post" })
+        {
+            if (paths.Prop(listPath).Prop(verb).Str("operationId") is { Length: > 0 } id) return engine + Naming.Singular(Strip(id, "get|create"));
+        }
+        return null;
+    }
+}

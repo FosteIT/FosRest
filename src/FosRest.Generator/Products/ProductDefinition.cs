@@ -1,0 +1,128 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using FosRest.Engine;
+using FosRest.Generator.Drafting;
+
+namespace FosRest.Generator.Products;
+
+/// <summary>
+/// A family of generated modules - one API, or one vendor's several - as declarative JSON: where its specs come from,
+/// its engine, and how resources become modules and nouns. What a FosRest.Modules build.ps1 used to spell out in script.
+/// </summary>
+public sealed class ProductDefinition
+{
+    /// <summary>The family's name, e.g. <c>Graph</c>.</summary>
+    public required string Name { get; init; }
+    /// <summary>Cmdlet prefix: <c>Get-PSGraphUser</c>.</summary>
+    public string Prefix { get; init; } = "PS";
+    /// <summary>Version stamped on every module and package.</summary>
+    public string Version { get; init; } = "0.1.0";
+    public string? Description { get; init; }
+    public string Author { get; init; } = "Birk Føste";
+    public string CompanyName { get; init; } = "Foste IT ApS";
+    /// <summary>Client package and namespace prefix: module <c>PS.Azure.Compute</c> gets package <c>FosRest.Azure.Compute</c>.</summary>
+    public string PackagePrefix { get; init; } = "FosRest";
+
+    /// <summary>
+    /// The engine: a registered engine's name (one of FosRest.Engine's built-ins, e.g. <c>Graph</c>), or a full engine
+    /// definition, which generated modules register on import.
+    /// </summary>
+    [JsonConverter(typeof(EngineReferenceConverter))]
+    public required EngineReference Engine { get; init; }
+
+    public required List<SourceDefinition> Sources { get; init; }
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public static ProductDefinition Load(string path) =>
+        JsonSerializer.Deserialize<ProductDefinition>(File.ReadAllText(path), JsonOptions)
+        ?? throw new InvalidDataException($"'{path}' is empty.");
+}
+
+/// <summary>Where resources come from, and how they are named and grouped into modules.</summary>
+/// <remarks>
+/// Name templates take <c>{Engine}</c>, <c>{Service}</c> (an Azure service, PascalCase), <c>{Tag}</c> (the operation's
+/// first tag, PascalCase), <c>{Singular}</c> (the collection's last segment, singular, PascalCase) and
+/// <c>{Resource}</c> (the same, not singularized).
+/// </remarks>
+public sealed class SourceDefinition
+{
+    public required SourceKind Kind { get; init; }
+
+    /// <summary>The spec: a URL (downloaded into the product's api-docs folder) or a path relative to the product file.</summary>
+    public string? Spec { get; init; }
+    /// <summary>The downloaded spec's file name in api-docs.</summary>
+    public string? CacheFile { get; init; }
+    /// <summary>For <see cref="SourceKind.AzureCatalog"/>: the services to take (wildcards allowed). Null takes all.</summary>
+    public List<string>? Services { get; init; }
+
+    /// <summary>Path placeholders a top-level resource may have besides its id. Default: Azure's subscriptionId and resourceGroupName.</summary>
+    public List<string>? ScopeTokens { get; init; }
+    public CrudConvention Convention { get; init; } = CrudConvention.Arm;
+    /// <summary>Server URL variables kept as path placeholders instead of filled from their defaults.</summary>
+    public List<string> ServerVariableParams { get; init; } = [];
+    /// <summary>For <see cref="SourceKind.OpenApiTopLevel"/>: only collections with a POST.</summary>
+    public bool RequirePost { get; init; }
+    /// <summary>Which candidate a module keeps when several spec files produce the same noun.</summary>
+    public DuplicateNounRule DuplicateNouns { get; init; } = DuplicateNounRule.LatestApiVersion;
+
+    /// <summary>The API version cmdlets default to. <see cref="SourceKind.AzureCatalog"/> uses each spec file's version.</summary>
+    public string? ApiVersion { get; init; }
+    public string Module { get; init; } = "PS.{Engine}";
+    public string Noun { get; init; } = "{Engine}{Singular}";
+    /// <summary>The noun used when the default noun is produced by more than one service (or still collides afterwards).</summary>
+    public string? CollisionNoun { get; init; }
+    /// <summary>Derive nouns from operationIds (<c>getOrganizationNetwork</c> → <c>{Engine}OrganizationNetwork</c>) instead of <see cref="Noun"/>.</summary>
+    public bool NounFromOperationId { get; init; }
+    public string Area { get; init; } = "API/{Singular}";
+    /// <summary>Body properties (JSON names) mandatory on New.</summary>
+    public List<string> RequiredForNew { get; init; } = [];
+}
+
+public enum DuplicateNounRule
+{
+    /// <summary>The newest stable API version, then the newest preview, then document order.</summary>
+    LatestApiVersion,
+    /// <summary>The first in discovery order - spec files in catalog order, paths in document order.</summary>
+    First,
+}
+
+public enum SourceKind
+{
+    /// <summary>Microsoft Graph-style: one-segment collections with an item path (see <see cref="OpenApiTopLevel"/>).</summary>
+    OpenApiTopLevel,
+    /// <summary>A Swagger 2.0 / OpenAPI 3 document's top-level resources (see <see cref="SwaggerTopLevel"/>).</summary>
+    SwaggerTopLevel,
+    /// <summary>Every Azure Resource Manager spec in azure-rest-api-specs, one module per service.</summary>
+    AzureCatalog,
+}
+
+/// <summary>A product's engine: a name to look up, or a definition to register.</summary>
+public sealed record EngineReference(string Name, EngineConfig? Definition)
+{
+    public bool IsBuiltIn => Definition is null && BuiltInEngines.IsBuiltIn(Name);
+}
+
+internal sealed class EngineReferenceConverter : JsonConverter<EngineReference>
+{
+    public override EngineReference Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+    {
+        if (reader.TokenType == JsonTokenType.String) return new EngineReference(reader.GetString()!, null);
+        var node = JsonNode.Parse(ref reader) ?? throw new JsonException("Engine is null.");
+        var config = EngineConfig.FromJson(node.ToJsonString());
+        return new EngineReference(config.Name, config);
+    }
+
+    public override void Write(Utf8JsonWriter writer, EngineReference value, JsonSerializerOptions options)
+    {
+        if (value.Definition is null) writer.WriteStringValue(value.Name);
+        else JsonNode.Parse(value.Definition.ToJson())!.WriteTo(writer);
+    }
+}

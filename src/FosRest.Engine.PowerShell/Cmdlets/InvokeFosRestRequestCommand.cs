@@ -12,11 +12,19 @@ namespace FosRest.Engine.PowerShell.Cmdlets;
 /// <example><code>Invoke-FosRestRequest -Engine Graph -Get -Resource (New-FosRestUri -Resource users -Select id,displayName)</code></example>
 [Cmdlet(VerbsLifecycle.Invoke, "FosRestRequest", DefaultParameterSetName = "GET")]
 [OutputType(typeof(PSObject))]
-public sealed class InvokeFosRestRequestCommand : AsyncPSCmdlet
+public sealed class InvokeFosRestRequestCommand : InvokeRequestCmdletBase
 {
     [Parameter(Mandatory = true)]
     [ValidateNotNullOrEmpty]
     public string Engine { get; set; } = null!;
+
+    protected override string TargetEngine => Engine;
+}
+
+/// <summary>Invoke-FosRestRequest's behaviour, for generated <c>Invoke-&lt;Prefix&gt;&lt;Engine&gt;Request</c> cmdlets with the engine fixed.</summary>
+public abstract class InvokeRequestCmdletBase : AsyncPSCmdlet
+{
+    protected abstract string TargetEngine { get; }
 
     [Parameter(Mandatory = true, ParameterSetName = "GET")] public SwitchParameter Get { get; set; }
     [Parameter(Mandatory = true, ParameterSetName = "POST")] public SwitchParameter Post { get; set; }
@@ -55,7 +63,7 @@ public sealed class InvokeFosRestRequestCommand : AsyncPSCmdlet
         };
         var request = new FosRestRequest
         {
-            Engine = Engine,
+            Engine = TargetEngine,
             Method = method,
             Resource = Resource,
             Body = PSJson.ToRequestBody(Body),

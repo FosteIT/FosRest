@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The `fosrest` dotnet tool: build, draft or generate a product's modules. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>fosrest</AssemblyName>
+    <RootNamespace>FosRest.Generator.Cli</RootNamespace>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>fosrest</ToolCommandName>
+    <PackageId>FosRest.Generator.Cli</PackageId>
+    <Description>The fosrest tool: generates .NET client libraries and binary PowerShell modules for REST APIs from a product definition.</Description>
+    <!-- Runs on whichever runtime is installed (8 or later). -->
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\FosRest.Generator\FosRest.Generator.csproj" />
+  </ItemGroup>
+</Project>

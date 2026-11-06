@@ -1,0 +1,98 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace FosRest.Generator.Model;
+
+/// <summary>
+/// One resource to generate: its paths, the verbs it supports and the properties its New/Set cmdlets take. Drafted
+/// from a spec, reviewable and hand-editable as JSON - the same shape the PowerShell generator's ResourceConfig files
+/// had, so those still load.
+/// </summary>
+public sealed class ResourceConfig
+{
+    /// <summary>The PowerShell module it goes in, e.g. <c>PS.Azure.Compute</c>.</summary>
+    public required string Module { get; set; }
+    /// <summary>The engine its requests go to.</summary>
+    public required string Engine { get; set; }
+    /// <summary>A folder for its generated files, e.g. <c>API/Users</c>.</summary>
+    public string Area { get; set; } = "API";
+    /// <summary>The cmdlet noun after the prefix: <c>GraphUser</c> makes <c>Get-PSGraphUser</c>.</summary>
+    public required string Noun { get; set; }
+    /// <summary>The item path, with <see cref="IdParam"/> as its last placeholder. Null for a list-only resource.</summary>
+    public string? ResourcePathTemplate { get; set; }
+    public string? ListPathTemplate { get; set; }
+    /// <summary>The item path's identifier placeholder. Null for a list-only resource.</summary>
+    public string? IdParam { get; set; }
+    /// <summary>The API version the cmdlets default to.</summary>
+    public string? ApiVersion { get; set; }
+    /// <summary>Any of Get, New, Set, Remove.</summary>
+    public List<string> Verbs { get; set; } = [];
+    /// <summary><c>Post</c> to the list path (the caller gets an id back) or <c>Put</c> to the item path (the caller names it).</summary>
+    public string? CreateVerb { get; set; }
+    /// <summary><c>Patch</c> or <c>Put</c>.</summary>
+    public string? UpdateVerb { get; set; }
+    public List<PropertyConfig> Properties { get; set; } = [];
+    /// <summary>The cmdlet prefix, e.g. <c>PS</c>.</summary>
+    public string Prefix { get; set; } = "PS";
+
+    public bool IsListOnly => string.IsNullOrEmpty(IdParam) || string.IsNullOrEmpty(ResourcePathTemplate);
+
+    /// <summary>The list path, derived from the item path when not given.</summary>
+    public string EffectiveListPath => ListPathTemplate
+        ?? System.Text.RegularExpressions.Regex.Replace(ResourcePathTemplate!, $@"/?\{{{System.Text.RegularExpressions.Regex.Escape(IdParam!)}\}}/?$", "");
+
+    public static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    /// <summary>Reads a config file: one resource or an array of them.</summary>
+    public static List<ResourceConfig> Load(string path)
+    {
+        var text = File.ReadAllText(path).TrimStart();
+        return text.StartsWith('[')
+            ? JsonSerializer.Deserialize<List<ResourceConfig>>(text, JsonOptions) ?? []
+            : [JsonSerializer.Deserialize<ResourceConfig>(text, JsonOptions)!];
+    }
+
+    public static void Save(string path, IEnumerable<ResourceConfig> configs)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        File.WriteAllText(path, JsonSerializer.Serialize(configs.ToList(), JsonOptions));
+    }
+}
+
+/// <summary>A request body property and the cmdlet parameter it becomes.</summary>
+public sealed class PropertyConfig
+{
+    /// <summary>The name in the JSON body.</summary>
+    public required string JsonName { get; set; }
+    /// <summary>The parameter name.</summary>
+    public required string Param { get; set; }
+    /// <summary>string, bool, int, long, decimal, hashtable (an object) or array.</summary>
+    public string Type { get; set; } = "string";
+    /// <summary>Mandatory on New.</summary>
+    public bool RequiredForNew { get; set; }
+    /// <summary>Left off Set.</summary>
+    public bool ExcludeFromSet { get; set; }
+    /// <summary>The spec's description, for help text.</summary>
+    [JsonPropertyName("_description")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Description { get; set; }
+}
+
+/// <summary>The property types a config may name.</summary>
+public static class PropertyTypes
+{
+    public const string String = "string";
+    public const string Bool = "bool";
+    public const string Int = "int";
+    public const string Long = "long";
+    public const string Decimal = "decimal";
+    public const string Hashtable = "hashtable";
+    public const string Array = "array";
+}

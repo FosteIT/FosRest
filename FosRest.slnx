@@ -2,9 +2,15 @@
   <Folder Name="/src/">
     <Project Path="src/FosRest.Engine.PowerShell/FosRest.Engine.PowerShell.csproj" />
     <Project Path="src/FosRest.Engine/FosRest.Engine.csproj" />
+    <Project Path="src/FosRest.Generator.Cli/FosRest.Generator.Cli.csproj" />
+    <Project Path="src/FosRest.Generator/FosRest.Generator.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/FosRest.Engine.PowerShell.Tests/FosRest.Engine.PowerShell.Tests.csproj" />
     <Project Path="tests/FosRest.Engine.Tests/FosRest.Engine.Tests.csproj" />
+    <Project Path="tests/FosRest.Generator.Tests/FosRest.Generator.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/FosRest.Compare/FosRest.Compare.csproj" />
   </Folder>
 </Solution>

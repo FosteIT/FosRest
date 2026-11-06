@@ -1,0 +1,113 @@
+using System.Management.Automation;
+using System.Text.Json.Nodes;
+
+namespace FosRest.Engine.PowerShell;
+
+/// <summary>What every generated resource cmdlet shares: <c>-APIVersion</c> and writing engine results to the pipeline.</summary>
+public abstract class FosRestResourceCmdlet : AsyncPSCmdlet
+{
+    /// <summary><para type="description">The API version to call. Defaults to the version the resource was generated from.</para></summary>
+    [Parameter]
+    public string? APIVersion { get; set; }
+
+    /// <summary>Whether the caller gave <paramref name="parameterName"/> - only bound parameters go into a request body.</summary>
+    protected bool IsBound(string parameterName) => MyInvocation.BoundParameters.ContainsKey(parameterName);
+
+    /// <summary>A hashtable, PSCustomObject or array parameter as JSON.</summary>
+    protected static JsonNode? ToJson(object? value) => PSJson.ToJsonNode(value);
+
+    /// <summary>Writes a response body: an array item by item, anything else as one object, an empty body not at all.</summary>
+    protected void WriteResult(JsonNode? result)
+    {
+        if (result is null) return;
+        if (result is JsonArray array)
+        {
+            foreach (var item in array) WriteObject(PSJson.ToPSObject(item));
+        }
+        else
+        {
+            WriteObject(PSJson.ToPSObject(result));
+        }
+    }
+
+    /// <summary>A failed read is a warning, not an error - what generated Get cmdlets have always done.</summary>
+    protected async Task WarnOnFailureAsync(Func<Task> read)
+    {
+        try { await read(); }
+        catch (FosRestApiException ex) { WriteWarning(ex.Message); }
+    }
+}
+
+/// <summary>A generated <c>Get-</c> cmdlet for a resource with both a list and a get-by-id operation.</summary>
+public abstract class FosRestGetCmdlet : FosRestResourceCmdlet
+{
+    protected const string ListSet = "List";
+    protected const string GetSet = "Get";
+
+    /// <summary><para type="description">One or more properties to include in the response ($select).</para></summary>
+    [Parameter] public string[]? Select { get; set; }
+    /// <summary><para type="description">One or more navigation properties to expand ($expand).</para></summary>
+    [Parameter] public string[]? Expand { get; set; }
+    /// <summary><para type="description">OData filter expression ($filter). List mode only.</para></summary>
+    [Parameter(ParameterSetName = ListSet)] public string? Filter { get; set; }
+    /// <summary><para type="description">Number of items per page ($top). List mode only.</para></summary>
+    [Parameter(ParameterSetName = ListSet)] [ValidateRange(1, 999)] public int PageSize { get; set; }
+    /// <summary><para type="description">OData orderby expression ($orderby). List mode only.</para></summary>
+    [Parameter(ParameterSetName = ListSet)] public string? OrderBy { get; set; }
+
+    protected bool IsGetMode => ParameterSetName == GetSet;
+
+    /// <summary>The OData options given: all of them in list mode, $select and $expand in get mode.</summary>
+    protected ODataQuery? Query => IsGetMode
+        ? NullIfEmpty(new ODataQuery { Select = Select, Expand = Expand })
+        : NullIfEmpty(new ODataQuery { Select = Select, Expand = Expand, Filter = Filter, Top = PageSize > 0 ? PageSize : null, OrderBy = OrderBy });
+
+    /// <summary>Writes every item of a list, page by page; a failure is a warning.</summary>
+    protected Task WriteListAsync(IAsyncEnumerable<JsonNode?> items) => WarnOnFailureAsync(() => WriteItemsAsync(items));
+
+    /// <summary>Writes a single resource; a failure is a warning.</summary>
+    protected Task WriteGetAsync(Task<JsonNode?> item) => WarnOnFailureAsync(async () => WriteResult(await item));
+
+    private static ODataQuery? NullIfEmpty(ODataQuery q) =>
+        q.Select is null && q.Expand is null && q.Filter is null && q.Top is null && q.OrderBy is null ? null : q;
+}
+
+/// <summary>A generated <c>Get-</c> cmdlet for a resource that can only be listed.</summary>
+public abstract class FosRestListCmdlet : FosRestResourceCmdlet
+{
+    [Parameter] public string[]? Select { get; set; }
+    [Parameter] public string[]? Expand { get; set; }
+    [Parameter] public string? Filter { get; set; }
+    [Parameter] [ValidateRange(1, 999)] public int PageSize { get; set; }
+    [Parameter] public string? OrderBy { get; set; }
+
+    protected ODataQuery? Query => Select is null && Expand is null && Filter is null && PageSize <= 0 && OrderBy is null
+        ? null
+        : new ODataQuery { Select = Select, Expand = Expand, Filter = Filter, Top = PageSize > 0 ? PageSize : null, OrderBy = OrderBy };
+
+    protected Task WriteListAsync(IAsyncEnumerable<JsonNode?> items) => WarnOnFailureAsync(() => WriteItemsAsync(items));
+}
+
+/// <summary>A generated <c>New-</c> or <c>Set-</c> cmdlet. A failure is a terminating error.</summary>
+public abstract class FosRestWriteCmdlet : FosRestResourceCmdlet
+{
+    protected async Task WriteResultAsync(Task<JsonNode?> result) => WriteResult(await result);
+}
+
+/// <summary>A generated <c>Remove-</c> cmdlet: writes $true, or a warning and $false when the delete fails.</summary>
+public abstract class FosRestRemoveCmdlet : FosRestResourceCmdlet
+{
+    protected async Task WriteRemoveAsync(string noun, Task delete)
+    {
+        try
+        {
+            await delete;
+            WriteObject(true);
+        }
+        catch (FosRestApiException ex)
+        {
+            WriteWarning($"Failed to remove {noun}: {ex.Message}");
+            WriteObject(false);
+        }
+    }
+}

@@ -50,11 +50,20 @@ public abstract class CredentialCmdletBase : AsyncPSCmdlet
 /// <example><code>Connect-FosRestSession -Engine Meraki -ApiKey $env:MERAKI_KEY</code></example>
 [Cmdlet(VerbsCommunications.Connect, "FosRestSession")]
 [OutputType(typeof(SessionInfo))]
-public sealed class ConnectFosRestSessionCommand : CredentialCmdletBase
+public sealed class ConnectFosRestSessionCommand : ConnectSessionCmdletBase
 {
     [Parameter(Mandatory = true, Position = 0)]
     [ValidateNotNullOrEmpty]
     public string Engine { get; set; } = null!;
+
+    protected override string TargetEngine => Engine;
+}
+
+/// <summary>Connect-FosRestSession's behaviour, for generated <c>Connect-&lt;Prefix&gt;&lt;Engine&gt;</c> cmdlets with the engine fixed.</summary>
+public abstract class ConnectSessionCmdletBase : CredentialCmdletBase
+{
+    /// <summary>The engine to connect.</summary>
+    protected abstract string TargetEngine { get; }
 
     /// <summary><para type="description">Overrides the engine's auth scheme.</para></summary>
     [Parameter] public AuthScheme AuthScheme { get; set; }
@@ -73,7 +82,7 @@ public sealed class ConnectFosRestSessionCommand : CredentialCmdletBase
         options.DeviceCodeUrl = DeviceCodeUrl;
         options.AuthPluginName = AuthPluginName;
         options.PluginParameters = PluginParams;
-        var session = await FosRest.Sessions.ConnectAsync(Engine, options, EngineHost, CancellationToken);
+        var session = await FosRest.Sessions.ConnectAsync(TargetEngine, options, EngineHost, CancellationToken);
         if (PassThru) WriteObject(session);
     }
 }
@@ -88,6 +97,14 @@ public sealed class DisconnectFosRestSessionCommand : AsyncPSCmdlet
     public string Engine { get; set; } = null!;
 
     protected override Task ProcessRecordAsync() => FosRest.Sessions.DisconnectAsync(Engine, EngineHost, CancellationToken);
+}
+
+/// <summary>Disconnect-FosRestSession with the engine fixed, for generated <c>Disconnect-&lt;Prefix&gt;&lt;Engine&gt;</c> cmdlets.</summary>
+public abstract class DisconnectSessionCmdletBase : AsyncPSCmdlet
+{
+    protected abstract string TargetEngine { get; }
+
+    protected override Task ProcessRecordAsync() => FosRest.Sessions.DisconnectAsync(TargetEngine, EngineHost, CancellationToken);
 }
 
 /// <summary>

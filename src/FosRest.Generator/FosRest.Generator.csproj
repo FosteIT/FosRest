@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    FosRest's generator: reads OpenAPI 3 / Swagger 2 specs (JSON or YAML), drafts a resource config per CRUD-capable
+    resource, and emits a .NET client library and a binary PowerShell module per API module. Driven by a product
+    definition (product JSON) through the `fosrest` tool in FosRest.Generator.Cli.
+  -->
+  <PropertyGroup>
+    <RootNamespace>FosRest.Generator</RootNamespace>
+    <PackageId>FosRest.Generator</PackageId>
+    <Description>Generates .NET client libraries and binary PowerShell modules for REST APIs from their OpenAPI/Swagger specs, running on FosRest.Engine.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" Version="16.3.0" />
+    <ProjectReference Include="..\FosRest.Engine\FosRest.Engine.csproj" />
+    <InternalsVisibleTo Include="FosRest.Generator.Tests" />
+  </ItemGroup>
+</Project>
