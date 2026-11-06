@@ -45,8 +45,12 @@ public abstract class FosRestBody
         return result;
     }
 
-    protected T? GetValue<T>(string jsonName) =>
-        _json.TryGetPropertyValue(jsonName, out var node) && node is not null ? node.GetValue<T>() : default;
+    protected string? GetString(string jsonName) =>
+        _json.TryGetPropertyValue(jsonName, out var node) && node is JsonValue v && v.TryGetValue(out string? s) ? s : null;
+
+    /// <summary>A value-type field, or null when not set (or set to null).</summary>
+    protected T? GetStruct<T>(string jsonName) where T : struct =>
+        _json.TryGetPropertyValue(jsonName, out var node) && node is JsonValue v && v.TryGetValue(out T value) ? value : null;
 
     protected JsonNode? GetNode(string jsonName) => _json.TryGetPropertyValue(jsonName, out var node) ? node : null;
 

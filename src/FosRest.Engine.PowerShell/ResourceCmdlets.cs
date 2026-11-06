@@ -14,7 +14,7 @@ public abstract class FosRestResourceCmdlet : AsyncPSCmdlet
     protected bool IsBound(string parameterName) => MyInvocation.BoundParameters.ContainsKey(parameterName);
 
     /// <summary>A hashtable, PSCustomObject or array parameter as JSON.</summary>
-    protected static JsonNode? ToJson(object? value) => PSJson.ToJsonNode(value);
+    protected JsonNode? ToJson(object? value) => PSJson.ToJsonNode(value);
 
     /// <summary>Writes a response body: an array item by item, anything else as one object, an empty body not at all.</summary>
     protected void WriteResult(JsonNode? result)

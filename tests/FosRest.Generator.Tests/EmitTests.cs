@@ -1,0 +1,65 @@
+using FosRest.Generator.Emit;
+using FosRest.Generator.Model;
+using FosRest.Generator.Products;
+
+namespace FosRest.Generator.Tests;
+
+public class EmitTests
+{
+    private static readonly ProductDefinition Product = new()
+    {
+        Name = "Test", Engine = new EngineReference("Graph", null), Sources = [],
+    };
+
+    private static ResourceConfig Config(string noun = "GraphUser", string engine = "Graph") => new()
+    {
+        Module = "PS.Graph", Engine = engine, Noun = noun, ResourcePathTemplate = "/users/{UserId}", ListPathTemplate = "/users", IdParam = "UserId",
+        ApiVersion = "v1.0", Verbs = ["Get", "New", "Set", "Remove"], CreateVerb = "Post", UpdateVerb = "Patch",
+        Properties =
+        [
+            new() { JsonName = "displayName", Param = "DisplayName", RequiredForNew = true },
+            new() { JsonName = "verbose", Param = "Verbose" },
+            new() { JsonName = "userId", Param = "UserId" },
+            new() { JsonName = "toJson", Param = "ToJson" },
+            new() { JsonName = "secret", Param = "Secret", ExcludeFromSet = true },
+        ],
+    };
+
+    [Fact]
+    public void Path_expressions_escape_placeholders_and_keep_other_braces_literal() =>
+        Assert.Equal("$\"/a/{Uri.EscapeDataString(x)}/b/{{not-a-word}}\"", CodeWriter.PathExpression("/a/{X}/b/{not-a-word}", _ => "x"));
+
+    [Fact]
+    public void Module_names_derive_from_the_module()
+    {
+        var m = ModuleModel.Create(Product, "PS.Azure.Compute", [Config("AzureDisk", "Azure")]);
+        Assert.Equal("FosRest.Azure.Compute", m.ClientNamespace);
+        Assert.Equal("AzureComputeClient", m.ClientClass);
+        Assert.Equal("Disk", m.Resources[0].OperationsProperty);
+        Assert.Equal(["Connect-PSAzure", "Disconnect-PSAzure", "Get-PSAzureDisk", "Invoke-PSAzureRequest", "New-PSAzureDisk", "Remove-PSAzureDisk", "Set-PSAzureDisk"], m.CmdletNames);
+    }
+
+    [Fact]
+    public void Parameters_that_would_break_a_cmdlet_are_left_out_with_a_warning()
+    {
+        var m = ModuleModel.Create(Product, "PS.Graph", [Config()]);
+        var r = m.Resources[0];
+        // -Verbose is a common parameter; -UserId is the item path's id on Set (but fine on New, which posts to the collection).
+        Assert.Equal(["DisplayName", "UserId", "ToJson", "Secret"], r.NewProperties.Select(p => p.Config.Param));
+        Assert.Equal(["DisplayName", "ToJson"], r.SetProperties.Select(p => p.Config.Param));
+        Assert.Contains(m.Warnings, w => w.Contains("-Verbose"));
+        // The body class renames a property that clashes with its own members.
+        Assert.Equal("ToJsonValue", r.BodyProperties.Single(p => p.Config.Param == "ToJson").CSharpName);
+    }
+
+    [Fact]
+    public void Duplicate_nouns_keep_the_last()
+    {
+        var first = Config();
+        var second = Config();
+        second.ApiVersion = "beta";
+        var m = ModuleModel.Create(Product, "PS.Graph", [first, second]);
+        Assert.Equal("beta", Assert.Single(m.Resources).Config.ApiVersion);
+    }
+}
+

@@ -13,6 +13,10 @@ internal static class Program
         Usage:
           fosrest build <product.json> [options]     draft, generate and compile every module
           fosrest draft <product.json> [options]     draft resource configs only (out/ResourceConfig)
+          fosrest generate <product.json> [options]  generate and compile from out/ResourceConfig as it is (hand-edited configs)
+
+        Output (under --out): ResourceConfig/ drafted configs, src/ generated projects, modules/ importable PowerShell
+        modules (with FosRest.Engine), packages/ client NuGet packages (with --pack).
 
         Options:
           --out <dir>          output folder (default: out/ beside the product file)
@@ -21,6 +25,10 @@ internal static class Program
           --update             download specs again
           --duplicate-nouns <LatestApiVersion|First>   which spec file wins when several define a noun
           --clean              delete the output folder's generated content first
+          --pack               also write the client libraries' NuGet packages
+          --no-compile         write the projects but don't build them
+          --fosrest-src <dir>  reference FosRest.Engine from this src folder (default: the checkout this tool runs from)
+          --engine-package     reference FosRest.Engine from NuGet packages instead
           --verbose            more output
         """;
 
@@ -46,6 +54,20 @@ internal static class Program
                 case "draft":
                     await DraftAsync(product, productDir, outDir, options, log);
                     return 0;
+                case "build":
+                {
+                    var drafted = await DraftAsync(product, productDir, outDir, options, log);
+                    return GenerateAndBuild(product, Filter(drafted.Modules, options), outDir, options);
+                }
+                case "generate":
+                {
+                    var configDir = Path.Combine(outDir, "ResourceConfig");
+                    var modules = Directory.GetFiles(configDir, "*.json")
+                        .SelectMany(ResourceConfig.Load)
+                        .GroupBy(c => c.Module, StringComparer.OrdinalIgnoreCase)
+                        .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
+                    return GenerateAndBuild(product, Filter(modules, options), outDir, options);
+                }
                 default:
                     Console.Error.WriteLine($"Unknown command '{args[0]}'.\n\n{Usage}");
                     return 1;
@@ -56,6 +78,47 @@ internal static class Program
             Console.Error.WriteLine($"fosrest: {ex.Message}");
             return 2;
         }
+    }
+
+    private static IReadOnlyDictionary<string, List<ResourceConfig>> Filter(IDictionary<string, List<ResourceConfig>> modules, CliOptions options) =>
+        new SortedDictionary<string, List<ResourceConfig>>(
+            modules.Where(kv => options.Only is null || options.Only.Contains(kv.Key, StringComparer.OrdinalIgnoreCase)).ToDictionary(kv => kv.Key, kv => kv.Value),
+            StringComparer.OrdinalIgnoreCase);
+
+    private static int GenerateAndBuild(ProductDefinition product, IReadOnlyDictionary<string, List<ResourceConfig>> modules, string outDir, CliOptions options)
+    {
+        var engine = EngineReference(options);
+        Console.WriteLine(engine.SourceDirectory is null
+            ? $"FosRest.Engine: NuGet packages {engine.Version}"
+            : $"FosRest.Engine: project references into {engine.SourceDirectory}");
+
+        var watch = Stopwatch.StartNew();
+        var generated = Emit.ModuleGenerator.Generate(product, modules, outDir, engine);
+        foreach (var warning in generated.Warnings) Console.Error.WriteLine("WARNING: " + warning);
+        var cmdlets = generated.Modules.Sum(m => m.CmdletNames.Count());
+        Console.WriteLine($"Generated {generated.Modules.Count} module(s), {cmdlets} cmdlet(s), {generated.FilesWritten} file(s) changed, in {watch.Elapsed.TotalSeconds:0.0}s: {generated.SolutionPath}");
+        if (options.NoCompile) return 0;
+
+        watch.Restart();
+        var code = Emit.ModuleGenerator.Build(generated, outDir, engine, options.Pack, line => Console.WriteLine("  " + line));
+        Console.WriteLine(code == 0
+            ? $"Built in {watch.Elapsed.TotalSeconds:0.0}s: modules in {Path.Combine(outDir, "modules")}{(options.Pack ? $", packages in {Path.Combine(outDir, "packages")}" : "")}"
+            : $"Build failed (exit code {code}).");
+        return code == 0 ? 0 : 3;
+    }
+
+    /// <summary>Project references into the FosRest checkout this tool runs from (or --fosrest-src), else NuGet packages of the tool's version.</summary>
+    private static Emit.EngineReferenceMode EngineReference(CliOptions options)
+    {
+        var version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.2.0";
+        if (options.EnginePackage) return Emit.EngineReferenceMode.FromPackages(version);
+        if (options.FosRestSource is { } src) return Emit.EngineReferenceMode.FromSource(src, version);
+        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "src", "FosRest.Engine", "FosRest.Engine.csproj")))
+                return Emit.EngineReferenceMode.FromSource(Path.Combine(dir.FullName, "src"), version);
+        }
+        return Emit.EngineReferenceMode.FromPackages(version);
     }
 
     internal static async Task<DraftResult> DraftAsync(ProductDefinition product, string productDir, string outDir, CliOptions options, IDraftLog log)
@@ -98,6 +161,10 @@ internal sealed class CliOptions
     public bool Verbose { get; private set; }
     public DuplicateNounRule? DuplicateNouns { get; private set; }
     public bool KeepDuplicates { get; private set; }
+    public bool Pack { get; private set; }
+    public bool NoCompile { get; private set; }
+    public bool EnginePackage { get; private set; }
+    public string? FosRestSource { get; private set; }
 
     public static CliOptions Parse(IEnumerable<string> args)
     {
@@ -114,6 +181,10 @@ internal sealed class CliOptions
                 case "--only": o.Only = Split(Next("--only")); break;
                 case "--update": o.Update = true; break;
                 case "--keep-duplicates": o.KeepDuplicates = true; break;
+                case "--pack": o.Pack = true; break;
+                case "--no-compile": o.NoCompile = true; break;
+                case "--engine-package": o.EnginePackage = true; break;
+                case "--fosrest-src": o.FosRestSource = Next("--fosrest-src"); break;
                 case "--clean": o.Clean = true; break;
                 case "--verbose": o.Verbose = true; break;
                 case "--duplicate-nouns": o.DuplicateNouns = Enum.Parse<DuplicateNounRule>(Next("--duplicate-nouns"), ignoreCase: true); break;
