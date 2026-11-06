@@ -16,3 +16,9 @@ FosRest/ResourceConfig/*/*.[Jj]son
 # Self-healing loader bundles (see Get-FosRestModulePsm1Content) — derived from Public/Private and
 # rebuilt whenever stale
 .bundle/
+
+## .NET build output (artifacts/ holds the laid-out PowerShell modules and .nupkg files)
+bin/
+obj/
+artifacts/
+TestResults/

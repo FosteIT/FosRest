@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The runtime every FosRest-generated client calls: engine registry, sessions and tokens, paging, errors.
+    No PowerShell dependency - FosRest.Engine.PowerShell wraps it as cmdlets.
+  -->
+  <PropertyGroup>
+    <RootNamespace>FosRest.Engine</RootNamespace>
+    <PackageId>FosRest.Engine</PackageId>
+    <Description>Generic REST engine for FosRest-generated API clients: registered engines (base URL, paging and error shape, auth scheme), sessions with OAuth2/API key/Basic/custom auth, and transparent paging.</Description>
+    <PackageTags>rest;openapi;client;oauth2;paging</PackageTags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="FosRest.Engine.Tests" />
+  </ItemGroup>
+</Project>

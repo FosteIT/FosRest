@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    The FosRest.Engine PowerShell module: binary cmdlets over the FosRest.Engine library, plus the base class and
+    JSON conversion every generated binary module builds on. `dotnet build` lays the importable module out in
+    artifacts/modules/FosRest.Engine/.
+  -->
+  <PropertyGroup>
+    <RootNamespace>FosRest.Engine.PowerShell</RootNamespace>
+    <PackageId>FosRest.Engine.PowerShell</PackageId>
+    <Description>PowerShell cmdlets and the binary-cmdlet base for FosRest-generated modules.</Description>
+    <ModuleName>FosRest.Engine</ModuleName>
+    <ModuleOutputDir>$(ArtifactsRoot)\modules\$(ModuleName)</ModuleOutputDir>
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Reference-only: PowerShell itself provides System.Management.Automation at run time. -->
+    <PackageReference Include="PowerShellStandard.Library" Version="5.1.1" PrivateAssets="all" />
+    <ProjectReference Include="..\FosRest.Engine\FosRest.Engine.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="FosRest.Engine.psd1" />
+  </ItemGroup>
+
+  <!-- Lay out the importable module: the two assemblies and a manifest stamped with the build's version. -->
+  <Target Name="LayoutModule" AfterTargets="Build">
+    <ItemGroup>
+      <ModuleFile Include="$(OutDir)FosRest.Engine.dll;$(OutDir)FosRest.Engine.pdb;$(OutDir)FosRest.Engine.xml;$(OutDir)$(AssemblyName).dll;$(OutDir)$(AssemblyName).pdb;$(OutDir)$(AssemblyName).xml" />
+    </ItemGroup>
+    <MakeDir Directories="$(ModuleOutputDir)" />
+    <Copy SourceFiles="@(ModuleFile)" DestinationFolder="$(ModuleOutputDir)" SkipUnchangedFiles="true" Condition="Exists('%(FullPath)')" />
+    <WriteLinesToFile File="$(ModuleOutputDir)\$(ModuleName).psd1"
+                      Lines="$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\FosRest.Engine.psd1').Replace('{{Version}}', '$(Version)'))"
+                      Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="utf-8" />
+  </Target>
+</Project>

@@ -18,6 +18,39 @@ Import-Module ./FosRest/FosRest.psd1
 Invoke-FosRestFromSpec -Spec <file-or-url> -ModulesRoot <path> -Module PS.X -Engine X -AuthScheme ApiKey
 ```
 
+## C# rebuild (in progress)
+
+FosRest is being rebuilt in C# so the same spec produces both a NuGet client library and a PowerShell module. The
+PowerShell implementation above stays until the C# one reaches parity.
+
+| Project | Becomes | Status |
+|---|---|---|
+| `src/FosRest.Engine` | NuGet package `FosRest.Engine`: engines, sessions and auth, paging, errors | done |
+| `src/FosRest.Engine.PowerShell` | the `FosRest.Engine` PowerShell module (binary), and the base every generated module's cmdlets build on | done |
+| `src/FosRest.Generator`, `src/FosRest.Generator.Cli` | the `fosrest` dotnet tool: spec in, a client library and a binary module per API out, driven by a product JSON | next |
+
+Needs the .NET 10 SDK to build. The libraries target `net8.0`, so the modules run on PowerShell 7.4 and later
+(Windows PowerShell 5.1 is not supported).
+
+```powershell
+dotnet build                  # lays out artifacts/modules/FosRest.Engine/
+dotnet test                   # engine unit tests, and the module run in-process against a local server
+dotnet pack -c Release        # artifacts/packages/*.nupkg
+Import-Module ./artifacts/modules/FosRest.Engine
+```
+
+Changes from the PowerShell engine:
+
+- Engines, sessions and auth plugins are process-wide, so they are shared by every runspace (`ForEach-Object -Parallel`
+  no longer has to register engines again).
+- `Get-FosRestEngineConfig` returns an `EngineConfig` object, not a hashtable. With no `-Engine` it lists every engine.
+- A list response with an empty items array returns nothing. The PowerShell engine returned the envelope object.
+- Throttling (429) and gateway timeouts (504) are retried at most 10 times rather than forever.
+- An engine with auth scheme `None` works without `Connect-FosRestSession`.
+- An error response with no configured message path reports its raw body.
+- `Connect-FosRestSession` also takes `-Credential` for Basic auth, and `-PassThru`.
+- Binary cmdlets have no `Get-Help` text yet (needs a MAML help file).
+
 ## How it works
 Two pieces, released together:
 
