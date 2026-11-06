@@ -1,0 +1,18 @@
+## Editors
+.vs/
+.idea/
+.vscode/
+
+## Packages
+*.nupkg
+
+# Specs downloaded by Resolve-FosRestSpecSource, cached under their hash
+FosRest/.cache/
+
+# Resource configs drafted here by hand (a FosRest.Modules family drafts its own, beside its build.ps1)
+FosRest/ResourceConfig/*.[Jj]son
+FosRest/ResourceConfig/*/*.[Jj]son
+
+# Self-healing loader bundles (see Get-FosRestModulePsm1Content) — derived from Public/Private and
+# rebuilt whenever stale
+.bundle/
