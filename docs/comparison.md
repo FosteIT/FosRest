@@ -83,4 +83,4 @@ so only one module's copies are visible. Binary cmdlets coexist.
   `resources/…/templateSpecs.json` to one path ending in `/`. That path now generates too (`AzureBuiltInTemplateSpec`,
   the one "resource only in new" in the Azure config comparison).
 - Graph and Azure draft in about 2–5 seconds each, rather than minutes.
-- Binary cmdlets have no `Get-Help` text yet; the old script cmdlets had comment-based help.
+- Generated cmdlets have full `Get-Help`: synopsis, the spec's own description of the operation, every parameter described (from the spec where it has one), and examples. The old script cmdlets had shorter comment-based help.

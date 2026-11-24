@@ -30,6 +30,8 @@
     </ItemGroup>
     <MakeDir Directories="$(ModuleOutputDir)" />
     <Copy SourceFiles="@(ModuleFile)" DestinationFolder="$(ModuleOutputDir)" SkipUnchangedFiles="true" Condition="Exists('%(FullPath)')" />
+    <!-- Get-Help text, written by `fosrest help-file` (tools/Update-EngineHelp.ps1) and kept beside this project. -->
+    <Copy SourceFiles="$(MSBuildProjectDirectory)\en-US\$(AssemblyName).dll-Help.xml" DestinationFolder="$(ModuleOutputDir)\en-US" SkipUnchangedFiles="true" Condition="Exists('$(MSBuildProjectDirectory)\en-US\$(AssemblyName).dll-Help.xml')" />
     <WriteLinesToFile File="$(ModuleOutputDir)\$(ModuleName).psd1"
                       Lines="$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\FosRest.Engine.psd1').Replace('{{Version}}', '$(Version)'))"
                       Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="utf-8" />

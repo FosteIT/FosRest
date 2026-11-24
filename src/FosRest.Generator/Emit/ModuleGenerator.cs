@@ -96,6 +96,14 @@ public static class ModuleGenerator
             else log($"FosRest.Engine module not found at {engineModule}; build FosRest first.");
         }
 
+        // Get-Help text: the help file beside each module, from its cmdlets and their doc comments.
+        foreach (var m in generated.Modules)
+        {
+            var bin = Path.Combine(outDir, "src", m.ModuleName, m.PowerShellAssembly, "bin", "Release", "net8.0");
+            var (helpFile, cmdlets) = Help.MamlHelpWriter.Write(Path.Combine(bin, m.PowerShellAssembly + ".dll"), Path.Combine(outDir, "modules", m.ModuleName, "en-US"));
+            log($"Help for {cmdlets} cmdlet(s): {helpFile}");
+        }
+
         if (pack)
         {
             foreach (var m in generated.Modules)
@@ -126,6 +134,7 @@ public static class ModuleGenerator
     {
         Directory.CreateDirectory(to);
         foreach (var file in Directory.GetFiles(from)) File.Copy(file, Path.Combine(to, Path.GetFileName(file)), overwrite: true);
+        foreach (var directory in Directory.GetDirectories(from)) CopyDirectory(directory, Path.Combine(to, Path.GetFileName(directory)));
     }
 
     private static string SafeArea(string area)

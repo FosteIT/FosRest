@@ -44,6 +44,12 @@ public sealed class ResourceConfig
     /// <summary>The list operation's offset parameter (e.g. <c>pageStart</c>), which the engine raises to page through 206 Partial Content.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? OffsetParameter { get; set; }
+    /// <summary>The spec's own words for each operation (summary, then description), keyed List, Get, New, Set, Remove - for help text.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? Docs { get; set; }
+    /// <summary>The spec's documentation link for the resource, if it gives one.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DocsUrl { get; set; }
     /// <summary>The cmdlet prefix, e.g. <c>Fos</c>.</summary>
     public string Prefix { get; set; } = "Fos";
 

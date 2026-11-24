@@ -12,5 +12,7 @@
   <ItemGroup>
     <Using Include="Xunit" />
     <ProjectReference Include="..\..\src\FosRest.Generator\FosRest.Generator.csproj" />
+    <!-- Built first, for the help tests to read; not referenced. -->
+    <ProjectReference Include="..\..\src\FosRest.Engine.PowerShell\FosRest.Engine.PowerShell.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 </Project>

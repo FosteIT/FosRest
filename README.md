@@ -54,7 +54,7 @@ Changes from the PowerShell engine:
 - An engine with auth scheme `None` works without `Connect-FosRestSession`.
 - An error response with no configured message path reports its raw body.
 - `Connect-FosRestSession` also takes `-Credential` for Basic auth, and `-PassThru`.
-- Binary cmdlets have no `Get-Help` text yet (needs a MAML help file).
+- `Get-Help` works for every cmdlet through a MAML help file (`en-US/<assembly>.dll-Help.xml`), written from the cmdlets' attributes and doc comments by `fosrest help-file`: for generated modules on every build, for FosRest.Engine by `tools/Update-EngineHelp.ps1` (a test fails while it is out of date).
 
 ## How it works
 Two pieces, released together:

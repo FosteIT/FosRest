@@ -79,7 +79,8 @@ internal static class ProjectEmitter
             <AssemblyName>{m.PowerShellAssembly}</AssemblyName>
             <RootNamespace>{m.PowerShellNamespace}</RootNamespace>
             <IsPackable>false</IsPackable>
-            <GenerateDocumentationFile>false</GenerateDocumentationFile>
+            <!-- Its XML doc comments are what fosrest turns into Get-Help text. -->
+            <GenerateDocumentationFile>true</GenerateDocumentationFile>
             <FosRestModuleName>{m.ModuleName}</FosRestModuleName>
             <FosRestClientAssembly>{m.ClientProject}</FosRestClientAssembly>
           </PropertyGroup>

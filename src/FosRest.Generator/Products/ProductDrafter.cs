@@ -139,6 +139,34 @@ public static class ProductDrafter
         return colliding.Select(g => new NounCollision(g.Key, g.Select(c => c.Service).Distinct(StringComparer.OrdinalIgnoreCase).ToList())).ToList();
     }
 
+    /// <summary>The spec's summary and description of each operation the config generates, and its documentation link.</summary>
+    internal static void AddDocs(ResourceConfig config, JsonObject document, string? itemPath, string listPath)
+    {
+        var paths = document.Obj("paths");
+        var listOps = paths.Prop(listPath);
+        var itemOps = itemPath is null ? null : paths.Prop(itemPath);
+        var operations = new Dictionary<string, JsonNode?>
+        {
+            ["List"] = listOps.Prop("get"),
+            ["Get"] = itemOps.Prop("get"),
+            ["New"] = string.Equals(config.CreateVerb, "Put", StringComparison.OrdinalIgnoreCase) ? itemOps.Prop("put") : listOps.Prop("post"),
+            ["Set"] = itemOps.Prop((config.UpdateVerb ?? "patch").ToLowerInvariant()),
+            ["Remove"] = itemOps.Prop("delete"),
+        };
+
+        var docs = new Dictionary<string, string>();
+        foreach (var (key, op) in operations)
+        {
+            if (op is null) continue;
+            var summary = op.Str("summary")?.Trim();
+            var description = op.Str("description")?.Trim();
+            var text = string.Join("\n\n", new[] { summary, description == summary ? null : description }.Where(s => !string.IsNullOrEmpty(s)));
+            if (text.Length > 0) docs[key] = text;
+        }
+        config.Docs = docs.Count > 0 ? docs : null;
+        config.DocsUrl = operations.Values.Select(op => op.Obj("externalDocs").Str("url")).FirstOrDefault(u => !string.IsNullOrEmpty(u));
+    }
+
     private static ResourceConfig Draft(ProductDefinition product, Candidate c, IDraftLog log)
     {
         ResourceConfig config;
@@ -160,6 +188,7 @@ public static class ProductDrafter
         }
 
         if (c.Source.Verbs is { } verbs) config.Verbs = config.Verbs.Where(v => verbs.Contains(v, StringComparer.OrdinalIgnoreCase)).ToList();
+        AddDocs(config, c.Document, c.ItemPath, c.ListPath);
         foreach (var p in config.Properties.Where(p => c.Source.RequiredForNew.Contains(p.JsonName, StringComparer.OrdinalIgnoreCase)))
             p.RequiredForNew = true;
         return config;

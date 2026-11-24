@@ -14,6 +14,7 @@ namespace FosRest.Engine.PowerShell.Cmdlets;
 [OutputType(typeof(PSObject))]
 public sealed class InvokeFosRestRequestCommand : InvokeRequestCmdletBase
 {
+    /// <summary><para type="description">The registered engine to call (see Register-FosRestEngine).</para></summary>
     [Parameter(Mandatory = true)]
     [ValidateNotNullOrEmpty]
     public string Engine { get; set; } = null!;
@@ -26,10 +27,15 @@ public abstract class InvokeRequestCmdletBase : AsyncPSCmdlet
 {
     protected abstract string TargetEngine { get; }
 
+    /// <summary><para type="description">Send a GET, following every page.</para></summary>
     [Parameter(Mandatory = true, ParameterSetName = "GET")] public SwitchParameter Get { get; set; }
+    /// <summary><para type="description">Send a POST with -Body.</para></summary>
     [Parameter(Mandatory = true, ParameterSetName = "POST")] public SwitchParameter Post { get; set; }
+    /// <summary><para type="description">Send a PATCH with -Body.</para></summary>
     [Parameter(Mandatory = true, ParameterSetName = "PATCH")] public SwitchParameter Patch { get; set; }
+    /// <summary><para type="description">Send a PUT with -Body.</para></summary>
     [Parameter(Mandatory = true, ParameterSetName = "PUT")] public SwitchParameter Put { get; set; }
+    /// <summary><para type="description">Send a DELETE.</para></summary>
     [Parameter(Mandatory = true, ParameterSetName = "DELETE")] public SwitchParameter Delete { get; set; }
 
     /// <summary><para type="description">Path under the engine's base URL, optionally with a query string. A full http(s) URL skips the base URL and API version.</para></summary>
@@ -46,9 +52,11 @@ public abstract class InvokeRequestCmdletBase : AsyncPSCmdlet
 
     /// <summary><para type="description">Sent instead of the session's credential.</para></summary>
     [Parameter] [ValidateNotNullOrEmpty] public string? AccessToken { get; set; }
+    /// <summary><para type="description">Extra request headers; they win over the auth header.</para></summary>
     [Parameter] public Hashtable? Headers { get; set; }
     /// <summary><para type="description">Overrides the engine's default API version.</para></summary>
     [Parameter] public string? APIVersion { get; set; }
+    /// <summary><para type="description">The request body's content type. Default application/json.</para></summary>
     [Parameter] public string ContentType { get; set; } = "application/json";
 
     protected override async Task ProcessRecordAsync()

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using FosRest.Generator.Drafting;
 using FosRest.Generator.Model;
 using FosRest.Generator.Products;
+using Help = FosRest.Generator.Help;
 
 namespace FosRest.Generator.Cli;
 
@@ -14,6 +15,7 @@ internal static class Program
           fosrest build <product.json> [options]     draft, generate and compile every module
           fosrest draft <product.json> [options]     draft resource configs only (out/ResourceConfig)
           fosrest generate <product.json> [options]  generate and compile from out/ResourceConfig as it is (hand-edited configs)
+          fosrest help-file <module.dll> [--out <dir>]  write Get-Help text (MAML) for a binary module's cmdlets (default: en-US/ beside it)
 
         Output (under --out): ResourceConfig/ drafted configs, src/ generated projects, modules/ importable PowerShell
         modules (with FosRest.Engine), packages/ client NuGet packages (with --pack).
@@ -36,6 +38,17 @@ internal static class Program
 
     public static async Task<int> Main(string[] args)
     {
+        if (args.Length >= 2 && args[0] == "help-file")
+        {
+            // fosrest help-file <module assembly.dll> [--out <dir>]: Get-Help text for a binary module built some other way.
+            var assembly = Path.GetFullPath(args[1]);
+            var outIndex = Array.IndexOf(args, "--out");
+            var outDir = outIndex > 0 && outIndex + 1 < args.Length ? args[outIndex + 1] : Path.Combine(Path.GetDirectoryName(assembly)!, "en-US");
+            var (file, cmdlets) = Help.MamlHelpWriter.Write(assembly, outDir);
+            Console.WriteLine($"Help for {cmdlets} cmdlet(s): {file}");
+            return 0;
+        }
+
         if (args.Length < 2 || args[0] is "-h" or "--help" or "help")
         {
             Console.WriteLine(Usage);

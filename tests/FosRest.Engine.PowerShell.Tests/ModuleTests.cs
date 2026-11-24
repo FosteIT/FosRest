@@ -187,6 +187,20 @@ public class ModuleTests(ApiFixture api) : IClassFixture<ApiFixture>
     }
 
     [Fact]
+    public void Get_help_finds_the_modules_help_file()
+    {
+        var result = Run("""
+            $help = Get-Help Connect-FosRestSession -Full
+            $help.Synopsis
+            ($help.parameters.parameter | Where-Object name -eq 'BaseUrl').description.Text
+            @($help.examples.example).Count
+            """);
+        Assert.StartsWith("Signs in to an engine", (string)result.Output[0].BaseObject);
+        Assert.Contains("own host", (string)result.Output[1].BaseObject);
+        Assert.True((int)result.Output[2].BaseObject >= 2);
+    }
+
+    [Fact]
     public void Builds_odata_uris() =>
         Assert.Equal("users?$select=id,mail&$top=5&$count=true",
             Run("New-FosRestUri -Resource users -Select id,mail -PageSize 5 -Count").Output.Single().BaseObject);

@@ -8,6 +8,7 @@ namespace FosRest.Engine.PowerShell.Cmdlets;
 /// <summary>Credential parameters shared by Connect-FosRestSession and Get-FosRestAccessToken.</summary>
 public abstract class CredentialCmdletBase : AsyncPSCmdlet
 {
+    /// <summary><para type="description">The API key (auth scheme ApiKey).</para></summary>
     [Parameter] public string? ApiKey { get; set; }
     /// <summary><para type="description">Basic auth username. Prefer -Credential.</para></summary>
     [Parameter] public string? Username { get; set; }
@@ -17,12 +18,15 @@ public abstract class CredentialCmdletBase : AsyncPSCmdlet
     [Parameter] [Credential] public PSCredential? Credential { get; set; }
     /// <summary><para type="description">Overrides the engine's OAuth2 token endpoint. May contain {TenantId}.</para></summary>
     [Parameter] public string? TokenUrl { get; set; }
+    /// <summary><para type="description">Fills the {TenantId} in the token URL (Microsoft's identity platform).</para></summary>
     [Parameter] public string? TenantId { get; set; }
+    /// <summary><para type="description">The OAuth2 client (application) ID.</para></summary>
     [Parameter] public string? ClientId { get; set; }
     /// <summary><para type="description">Only for confidential app registrations.</para></summary>
     [Parameter] public SecureString? ClientSecret { get; set; }
     /// <summary><para type="description">Overrides the engine's default scope.</para></summary>
     [Parameter] public string? Scope { get; set; }
+    /// <summary><para type="description">An OAuth2 refresh token (auth scheme OAuth2RefreshToken). Don't have one? Device code sign-in gets one.</para></summary>
     [Parameter] public string? RefreshToken { get; set; }
 
     protected ConnectOptions BuildOptions(AuthScheme? scheme) => new()
@@ -52,6 +56,7 @@ public abstract class CredentialCmdletBase : AsyncPSCmdlet
 [OutputType(typeof(SessionInfo))]
 public sealed class ConnectFosRestSessionCommand : ConnectSessionCmdletBase
 {
+    /// <summary><para type="description">The registered engine to sign in to (see Register-FosRestEngine).</para></summary>
     [Parameter(Mandatory = true, Position = 0)]
     [ValidateNotNullOrEmpty]
     public string Engine { get; set; } = null!;
@@ -96,6 +101,7 @@ public abstract class ConnectSessionCmdletBase : CredentialCmdletBase
 [Cmdlet(VerbsCommunications.Disconnect, "FosRestSession")]
 public sealed class DisconnectFosRestSessionCommand : AsyncPSCmdlet
 {
+    /// <summary><para type="description">The engine whose session to end.</para></summary>
     [Parameter(Mandatory = true, Position = 0, ValueFromPipelineByPropertyName = true)]
     public string Engine { get; set; } = null!;
 
@@ -117,6 +123,7 @@ public abstract class DisconnectSessionCmdletBase : AsyncPSCmdlet
 [OutputType(typeof(SessionInfo))]
 public sealed class GetFosRestSessionCommand : PSCmdlet
 {
+    /// <summary><para type="description">The engine whose session to show. Without it, every connected session.</para></summary>
     [Parameter(Position = 0)]
     public string? Engine { get; set; }
 
@@ -142,6 +149,7 @@ public sealed class GetFosRestSessionCommand : PSCmdlet
 [OutputType(typeof(string))]
 public sealed class GetFosRestSessionAccessTokenCommand : AsyncPSCmdlet
 {
+    /// <summary><para type="description">The engine whose credential to get.</para></summary>
     [Parameter(Mandatory = true, Position = 0)]
     public string Engine { get; set; } = null!;
 
@@ -157,11 +165,13 @@ public sealed class GetFosRestSessionAccessTokenCommand : AsyncPSCmdlet
 [OutputType(typeof(string))]
 public sealed class GetFosRestAccessTokenCommand : CredentialCmdletBase
 {
+    /// <summary><para type="description">The kind of credential to obtain. With -Engine, defaults to the engine's.</para></summary>
     [Parameter(ParameterSetName = "Manual")]
     [Parameter(ParameterSetName = "ByEngine")]
     [ValidateSet("ApiKey", "Basic", "OAuth2ClientCredentials", "OAuth2RefreshToken")]
     public AuthScheme AuthScheme { get; set; }
 
+    /// <summary><para type="description">Take the auth scheme, token URL and scope from this registered engine.</para></summary>
     [Parameter(Mandatory = true, ParameterSetName = "ByEngine")]
     public string Engine { get; set; } = null!;
 

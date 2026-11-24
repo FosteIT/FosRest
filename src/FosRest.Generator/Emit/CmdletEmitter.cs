@@ -30,11 +30,11 @@ internal static class CmdletEmitter
             switch (verb)
             {
                 case "Get" when r.SpecQuery && r.IsListOnly:
-                    w.Doc($"Lists {Naming.XmlDoc(c.Noun)} resources from {Naming.XmlDoc(c.Engine)} - list only, there is no get-by-id operation.");
+                    Help(w, m, r, verb, noun);
                     w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)})]").Line("[OutputType(typeof(PSObject))]");
                     w.Open($"public sealed class {cls} : FosRestQueryListCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
-                    PathParameters(w, r.ListParams, null);
+                    PathParameters(w, r.ListParams, null, r);
                     QueryParameters(w, r.ListQuery, null);
                     w.Line().Open("protected override Task ProcessRecordAsync()");
                     w.Line($"var operations = {Client()};");
@@ -45,12 +45,12 @@ internal static class CmdletEmitter
 
                 case "Get" when r.SpecQuery:
                 {
-                    w.Doc($"Gets {Naming.XmlDoc(c.Noun)} resources from {Naming.XmlDoc(c.Engine)}: all of them (List mode), or one by -{Naming.XmlDoc(c.IdParam)} (Get mode).");
+                    Help(w, m, r, verb, noun);
                     w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)}, DefaultParameterSetName = \"List\")]").Line("[OutputType(typeof(PSObject))]");
                     w.Open($"public sealed class {cls} : FosRestQueryGetCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
-                    PathParameters(w, r.ListParams, null);
-                    PathParameters(w, r.ItemParams.Where(p => !r.ListParams.Contains(p)), "\"Get\"");
+                    PathParameters(w, r.ListParams, null, r);
+                    PathParameters(w, r.ItemParams.Where(p => !r.ListParams.Contains(p)), "\"Get\"", r);
                     // A parameter both operations declare (TOPdesk's fields) is one parameter, in both modes.
                     var shared = r.ListQuery.Where(l => r.GetQuery.Any(g => g.Config.Param == l.Config.Param && g.Config.Type == l.Config.Type)).Select(q => q.Config.Param).ToHashSet();
                     QueryParameters(w, r.ListQuery.Where(q => shared.Contains(q.Config.Param)), null);
@@ -70,22 +70,22 @@ internal static class CmdletEmitter
                 }
 
                 case "Get" when r.IsListOnly:
-                    w.Doc($"Lists {Naming.XmlDoc(c.Noun)} resources from {Naming.XmlDoc(c.Engine)} - list only, there is no get-by-id operation.");
+                    Help(w, m, r, verb, noun);
                     w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)})]").Line("[OutputType(typeof(PSObject))]");
                     w.Open($"public sealed class {cls} : FosRestListCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
-                    PathParameters(w, r.ListParams, null);
+                    PathParameters(w, r.ListParams, null, r);
                     w.Line().Line($"protected override Task ProcessRecordAsync() => base.WriteListAsync({Client()}.ListAsync({PathArgs(r.ListParams)}base.Query, {Tail}));");
                     w.Close();
                     break;
 
                 case "Get":
-                    w.Doc($"Gets {Naming.XmlDoc(c.Noun)} resources from {Naming.XmlDoc(c.Engine)}: all of them (List mode), or one by -{Naming.XmlDoc(c.IdParam)} (Get mode).");
+                    Help(w, m, r, verb, noun);
                     w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)}, DefaultParameterSetName = \"List\")]").Line("[OutputType(typeof(PSObject))]");
                     w.Open($"public sealed class {cls} : FosRestGetCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
-                    PathParameters(w, r.ListParams, null);
-                    PathParameters(w, r.ItemParams.Where(p => !r.ListParams.Contains(p)), "\"Get\"");
+                    PathParameters(w, r.ListParams, null, r);
+                    PathParameters(w, r.ItemParams.Where(p => !r.ListParams.Contains(p)), "\"Get\"", r);
                     w.Line().Open("protected override Task ProcessRecordAsync()");
                     w.Line($"var operations = {Client()};");
                     w.Line("return base.IsGetMode");
@@ -99,19 +99,17 @@ internal static class CmdletEmitter
                     var isNew = verb == "New";
                     var pathParams = isNew ? r.CreateParams : r.ItemParams;
                     var props = isNew ? r.NewProperties : r.SetProperties;
-                    w.Doc(isNew
-                        ? $"Creates a {Naming.XmlDoc(c.Noun)} in {Naming.XmlDoc(c.Engine)}. Only the parameters given are sent."
-                        : $"Updates a {Naming.XmlDoc(c.Noun)} in {Naming.XmlDoc(c.Engine)}. Only the parameters given are sent.");
+                    Help(w, m, r, verb, noun);
                     w.Line($"[Cmdlet({(isNew ? "VerbsCommon.New" : "VerbsCommon.Set")}, {Naming.Literal(noun)})]").Line("[OutputType(typeof(PSObject))]");
                     w.Open($"public sealed class {cls} : FosRestWriteCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
-                    PathParameters(w, pathParams, null);
+                    PathParameters(w, pathParams, null, r);
                     foreach (var p in props)
                     {
                         var mandatory = isNew && p.Config.RequiredForNew;
                         var id = Naming.Identifier(p.Config.Param);
                         w.Line();
-                        if (p.Config.Description is { } d) w.Doc($"<para type=\"description\">{Naming.XmlDoc(d)}</para>");
+                        w.Doc($"<para type=\"description\">{Naming.XmlDoc(Markdown.ToPlain(p.Config.Description ?? $"The {p.Config.JsonName} field of the request body."))}</para>");
                         w.Line(mandatory ? "[Parameter(Mandatory = true)]" : "[Parameter]");
                         if (id != p.Config.Param) w.Line($"[Alias({Naming.Literal(p.Config.Param)})]");
                         w.Line($"public {p.ParameterType} {id} {{ get; set; }}");
@@ -129,11 +127,11 @@ internal static class CmdletEmitter
                     break;
 
                 case "Remove":
-                    w.Doc($"Deletes a {Naming.XmlDoc(c.Noun)} from {Naming.XmlDoc(c.Engine)}. Writes $true, or a warning and $false when the delete fails.");
+                    Help(w, m, r, verb, noun);
                     w.Line($"[Cmdlet(VerbsCommon.Remove, {Naming.Literal(noun)})]").Line("[OutputType(typeof(bool))]");
                     w.Open($"public sealed class {cls} : FosRestRemoveCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
-                    PathParameters(w, r.ItemParams, null);
+                    PathParameters(w, r.ItemParams, null, r);
                     w.Line().Line($"protected override Task ProcessRecordAsync() => base.WriteRemoveAsync({Naming.Literal(c.Noun)}, {Client()}.DeleteAsync({PathArgs(r.ItemParams)}{Tail}));");
                     w.Close();
                     break;
@@ -149,7 +147,7 @@ internal static class CmdletEmitter
         {
             var id = Naming.Identifier(q.Config.Param);
             w.Line();
-            if (q.Config.Description is { } d) w.Doc($"<para type=\"description\">{Naming.XmlDoc(d)}</para>");
+            w.Doc($"<para type=\"description\">{Naming.XmlDoc(Markdown.ToPlain(q.Config.Description ?? $"The {q.Config.Name} query parameter."))}</para>");
             w.Line(parameterSet is null ? "[Parameter]" : $"[Parameter(ParameterSetName = {parameterSet})]");
             if (id != q.Config.Param) w.Line($"[Alias({Naming.Literal(q.Config.Param)})]");
             w.Line($"public {q.ParameterType} {id} {{ get; set; }}");
@@ -169,11 +167,62 @@ internal static class CmdletEmitter
         return variable + ", ";
     }
 
-    private static void PathParameters(CodeWriter w, IEnumerable<string> names, string? parameterSet)
+    /// <summary>A resource cmdlet's help: what it does, the spec's own words for the operation, and examples.</summary>
+    private static void Help(CodeWriter w, ModuleModel m, ResourceModel r, string verb, string noun)
+    {
+        var c = r.Config;
+        var cmdlet = $"{verb}-{noun}";
+        string? Spec(string key) => c.Docs?.GetValueOrDefault(key);
+        string Args(IEnumerable<string> pathParams) => string.Concat(pathParams.Select(p => $" -{p} <{p}>"));
+        var connect = $"Connect-{m.Prefix}{c.Engine}";
+        var generated = $"Generated by FosRest from the {c.Engine} API description; {c.Engine} requests go through the {connect} session.";
+
+        switch (verb)
+        {
+            case "Get" when r.IsListOnly:
+                w.CmdletDoc($"Lists {c.Noun} resources.",
+                    [Spec("List"), $"GET {r.ListPath}, following every page. There is no get-by-id operation for this resource.", generated],
+                    [($"{cmdlet}{Args(r.ListParams)}", "Lists them all."),
+                     ($"{cmdlet}{Args(r.ListParams)} | Select-Object -First 10", "Reads only the first ten - later pages are never requested.")],
+                    c.DocsUrl);
+                break;
+            case "Get":
+                w.CmdletDoc($"Gets {c.Noun} resources: all of them, or one by -{c.IdParam}.",
+                    [Spec("List"), Spec("Get"), $"List mode: GET {r.ListPath}, following every page. Get mode (-{c.IdParam}): GET {r.ItemPath}. A failed call is a warning, not an error.", generated],
+                    [($"{cmdlet}{Args(r.ListParams)}", "Lists them all."),
+                     ($"{cmdlet}{Args(r.ListParams)} | Select-Object -First 10", "Reads only the first ten - later pages are never requested."),
+                     ($"{cmdlet}{Args(r.ItemParams)}", $"Gets one by its {c.IdParam}.")],
+                    c.DocsUrl);
+                break;
+            case "New":
+                var required = r.NewProperties.Where(p => p.Config.RequiredForNew).Select(p => $" -{p.Config.Param} <{p.Config.Param}>");
+                w.CmdletDoc($"Creates a {c.Noun}.",
+                    [Spec("New"), $"{(r.CreatesWithPut ? "PUT" : "POST")} {r.CreatePath}. Only the parameters given go into the request body.", generated],
+                    [($"{cmdlet}{Args(r.CreateParams)}{string.Concat(required)}", $"Creates a {c.Noun}.")],
+                    c.DocsUrl);
+                break;
+            case "Set":
+                w.CmdletDoc($"Updates a {c.Noun}.",
+                    [Spec("Set"), $"{r.UpdateMethod.ToUpperInvariant()} {r.ItemPath}. Only the parameters given go into the request body; anything not given is left as it is.", generated],
+                    [($"{cmdlet}{Args(r.ItemParams)}" + (r.SetProperties.FirstOrDefault() is { } p ? $" -{p.Config.Param} <{p.Config.Param}>" : ""), $"Changes one property of a {c.Noun}.")],
+                    c.DocsUrl);
+                break;
+            case "Remove":
+                w.CmdletDoc($"Deletes a {c.Noun}.",
+                    [Spec("Remove"), $"DELETE {r.ItemPath}. Writes $true, or a warning and $false when the delete fails.", generated],
+                    [($"{cmdlet}{Args(r.ItemParams)}", $"Deletes one {c.Noun}.")],
+                    c.DocsUrl);
+                break;
+        }
+    }
+
+    private static void PathParameters(CodeWriter w, IEnumerable<string> names, string? parameterSet, ResourceModel r)
     {
         foreach (var name in names)
         {
-            w.Line().Line(parameterSet is null ? "[Parameter(Mandatory = true)]" : $"[Parameter(Mandatory = true, ParameterSetName = {parameterSet})]");
+            var isId = name == r.Config.IdParam;
+            w.Line().Doc($"<para type=\"description\">{Naming.XmlDoc(isId ? $"The identifier of the {r.Config.Noun}: the {{{name}}} in {r.ItemPath}." : $"The {{{name}}} in {r.ItemPath ?? r.ListPath}.")}</para>");
+            w.Line(parameterSet is null ? "[Parameter(Mandatory = true)]" : $"[Parameter(Mandatory = true, ParameterSetName = {parameterSet})]");
             w.Line($"public string {Naming.Identifier(name)} {{ get; set; }} = null!;");
         }
     }
@@ -196,15 +245,34 @@ internal static class CmdletEmitter
             var literal = Naming.Literal(engine);
             var noun = Naming.Literal($"{m.Prefix}{engine}");
             var id = Naming.Identifier($"{m.Prefix}{engine}");
-            w.Line().Doc($"Signs in to {Naming.XmlDoc(engine)}, so this module's cmdlets need no credentials of their own.");
+            var connect = $"Connect-{m.Prefix}{engine}";
+            var config = m.EngineDefinitions.FirstOrDefault(d => string.Equals(d.Name, engine, StringComparison.OrdinalIgnoreCase))
+                ?? FosRest.Engine.BuiltInEngines.All.FirstOrDefault(d => string.Equals(d.Name, engine, StringComparison.OrdinalIgnoreCase));
+            var hostless = config?.BaseUrl.Contains('{') == true;
+            var baseUrl = hostless ? " -BaseUrl https://yourcompany.example.com" : "";
+            var signIn = config?.AuthScheme switch
+            {
+                FosRest.Engine.AuthScheme.Basic => ($"{connect}{baseUrl} -Credential (Get-Credential)", "Signs in with a user name and password (or an application password)."),
+                FosRest.Engine.AuthScheme.ApiKey => ($"{connect}{baseUrl} -ApiKey $env:API_KEY", "Signs in with an API key."),
+                FosRest.Engine.AuthScheme.OAuth2ClientCredentials => ($"{connect}{baseUrl} -TenantId <tenant> -ClientId <app id> -ClientSecret (Read-Host -AsSecureString)", "Signs in as an app registration."),
+                FosRest.Engine.AuthScheme.OAuth2RefreshToken or FosRest.Engine.AuthScheme.OAuth2DeviceCode => ($"{connect}{baseUrl} -TenantId <tenant> -ClientId <app id>", "Signs in interactively with a device code."),
+                _ => ($"{connect}{baseUrl}", "Connects."),
+            };
+            w.Line().CmdletDoc($"Signs in to {engine}, so this module's cmdlets need no credentials of their own.",
+                [$"Keeps one {engine} session for this process; every {m.ModuleName} cmdlet uses it until Disconnect-{m.Prefix}{engine}. OAuth2 sessions refresh their token silently before it expires." +
+                 (hostless ? $" {engine} has no fixed host, so -BaseUrl names yours." : "")],
+                [signIn, ($"{connect}{baseUrl} -PassThru", "Connects and shows the session (without secrets).")]);
             w.Line($"[Cmdlet(VerbsCommunications.Connect, {noun})]").Line("[OutputType(typeof(SessionInfo))]");
             w.Line($"public sealed class Connect{id}Command : ConnectSessionCmdletBase {{ protected override string TargetEngine => {literal}; }}");
 
-            w.Line().Doc($"Ends the {Naming.XmlDoc(engine)} session.");
+            w.Line().CmdletDoc($"Ends the {engine} session.", [$"Forgets the session {connect} made; {m.ModuleName} cmdlets need a new one after this."],
+                [($"Disconnect-{m.Prefix}{engine}", "Ends the session.")]);
             w.Line($"[Cmdlet(VerbsCommunications.Disconnect, {noun})]");
             w.Line($"public sealed class Disconnect{id}Command : DisconnectSessionCmdletBase {{ protected override string TargetEngine => {literal}; }}");
 
-            w.Line().Doc($"Calls any {Naming.XmlDoc(engine)} path - for whatever the generated cmdlets don't cover.");
+            w.Line().CmdletDoc($"Calls any {engine} path - for whatever the generated cmdlets don't cover.",
+                [$"Sends one request through the {engine} session: its base URL, credential, paging and error handling. A failed GET is a warning; any other failed method is an error."],
+                [($"Invoke-{m.Prefix}{engine}Request -Get -Resource '<path>'", "Gets a path under the base URL, following every page.")]);
             w.Line($"[Cmdlet(VerbsLifecycle.Invoke, {Naming.Literal($"{m.Prefix}{engine}Request")}, DefaultParameterSetName = \"GET\")]").Line("[OutputType(typeof(PSObject))]");
             w.Line($"public sealed class Invoke{id}RequestCommand : InvokeRequestCmdletBase {{ protected override string TargetEngine => {literal}; }}");
         }

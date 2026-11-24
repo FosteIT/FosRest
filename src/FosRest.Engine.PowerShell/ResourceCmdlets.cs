@@ -75,10 +75,15 @@ public abstract class FosRestGetCmdlet : FosRestResourceCmdlet
 /// <summary>A generated <c>Get-</c> cmdlet for a resource that can only be listed.</summary>
 public abstract class FosRestListCmdlet : FosRestResourceCmdlet
 {
+    /// <summary><para type="description">One or more properties to include in the response ($select).</para></summary>
     [Parameter] public string[]? Select { get; set; }
+    /// <summary><para type="description">One or more navigation properties to expand ($expand).</para></summary>
     [Parameter] public string[]? Expand { get; set; }
+    /// <summary><para type="description">OData filter expression ($filter).</para></summary>
     [Parameter] public string? Filter { get; set; }
+    /// <summary><para type="description">Number of items per page ($top).</para></summary>
     [Parameter] [ValidateRange(1, 999)] public int PageSize { get; set; }
+    /// <summary><para type="description">OData orderby expression ($orderby).</para></summary>
     [Parameter] public string? OrderBy { get; set; }
 
     protected ODataQuery? Query => Select is null && Expand is null && Filter is null && PageSize <= 0 && OrderBy is null

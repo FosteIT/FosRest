@@ -61,12 +61,16 @@ public enum NotFoundBehavior
 /// </remarks>
 public sealed record EngineConfig
 {
+    /// <summary>The engine's name: what requests, sessions and generated cmdlets refer to it by.</summary>
     public required string Name { get; init; }
+    /// <summary>The API's base URL, e.g. <c>https://api.example.com</c>; resource paths go below it. A placeholder such as <c>https://{host}</c> means every session names its own.</summary>
     public required string BaseUrl { get; init; }
 
+    /// <summary>How the API version goes on a request: not at all (default), as a path segment, or as an api-version query parameter.</summary>
     public ApiVersionMode ApiVersionMode { get; init; } = ApiVersionMode.None;
     /// <summary>Every request must carry an API version; there is no default.</summary>
     public bool ApiVersionRequired { get; init; }
+    /// <summary>The API version requests use when they name none.</summary>
     public string? ApiVersionDefault { get; init; }
     /// <summary>When not empty, the only API versions accepted.</summary>
     public IReadOnlyList<string> ApiVersionValidateSet { get; init; } = [];
@@ -106,23 +110,30 @@ public sealed record EngineConfig
     public IReadOnlyList<string> ErrorMessagePath { get; init; } = [];
     /// <summary>Path to the machine-readable error code, resolved like <see cref="ErrorMessagePath"/>.</summary>
     public IReadOnlyList<string> ErrorCodePath { get; init; } = [];
+    /// <summary>How a 404 is treated: like any error (default), as an empty result, or as an empty result with a warning.</summary>
     public NotFoundBehavior NotFoundBehavior { get; init; } = NotFoundBehavior.Default;
+    /// <summary>The warning written for a 404 when <see cref="NotFoundBehavior"/> is EmptyResultWithWarning.</summary>
     public string? NotFoundMessage { get; init; }
 
     // --- Auth.
 
+    /// <summary>The header the credential goes in. Default <c>Authorization</c>.</summary>
     public string AuthHeaderName { get; init; } = "Authorization";
     /// <summary>A <see cref="string.Format(string, object)"/> template for the header value: <c>Bearer {0}</c>, <c>{0}</c> for a raw key, <c>Basic {0}</c>.</summary>
     public string AuthHeaderValueTemplate { get; init; } = "Bearer {0}";
+    /// <summary>Where the credential goes on each request: a header (default) or the query string.</summary>
     public AuthLocation AuthLocation { get; init; } = AuthLocation.Header;
+    /// <summary>The query parameter the credential goes in when <see cref="AuthLocation"/> is Query. Default <c>access_token</c>.</summary>
     public string AuthQueryParamName { get; init; } = "access_token";
     /// <summary>Send no auth header at all, for APIs whose credential lives in the request body (JSON-RPC sessions).</summary>
     public bool SuppressAuthHeader { get; init; }
     /// <summary>Skip TLS certificate validation, for devices on a self-signed certificate (FortiGate).</summary>
     public bool SkipCertificateCheck { get; init; }
+    /// <summary>How a credential is obtained when a connect call names no scheme.</summary>
     public AuthScheme AuthScheme { get; init; } = AuthScheme.None;
     /// <summary>OAuth2 token endpoint. May contain <c>{TenantId}</c>.</summary>
     public string? TokenUrl { get; init; }
+    /// <summary>The OAuth2 scope requested when a connect call names none, e.g. <c>https://graph.microsoft.com/.default</c>.</summary>
     public string? DefaultScope { get; init; }
     /// <summary>The <see cref="AuthPlugin"/> used by <see cref="AuthScheme.Custom"/> when a connect call names none.</summary>
     public string? AuthPluginName { get; init; }
