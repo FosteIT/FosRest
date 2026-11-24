@@ -41,6 +41,9 @@ public sealed class ResourceConfig
     public List<QueryParameterConfig> ListQueryParameters { get; set; } = [];
     /// <summary>The get-by-id operation's query parameters (<see cref="QueryStyles.Spec"/> only).</summary>
     public List<QueryParameterConfig> GetQueryParameters { get; set; } = [];
+    /// <summary>The list operation's offset parameter (e.g. <c>pageStart</c>), which the engine raises to page through 206 Partial Content.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OffsetParameter { get; set; }
     /// <summary>The cmdlet prefix, e.g. <c>Fos</c>.</summary>
     public string Prefix { get; set; } = "Fos";
 

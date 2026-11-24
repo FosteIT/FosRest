@@ -85,6 +85,27 @@ public class FosRestClientTests
     }
 
     [Fact]
+    public async Task Partial_content_without_a_link_pages_by_the_operations_offset_parameter()
+    {
+        // TOPdesk operator groups: a bare array, 206 while there is more, and no next link - the caller raises start.
+        var (http, ctx) = await Connected(Engine(e => e with { ItemsPaths = ["results"], NextLinkHeaderName = "X-Next-Page-Url" }), r =>
+            !r.Url.Contains("start=")
+                ? FakeHttp.Json("""[{"id":1},{"id":2}]""", HttpStatusCode.PartialContent)
+                : r.Query("start") == "2" ? FakeHttp.Json("""[{"id":3}]""", HttpStatusCode.PartialContent)
+                : FakeHttp.Json("[]"));
+
+        var items = await ctx.Client.ListAsync(new FosRestRequest { Engine = "Test", Resource = "/tas/api/operatorgroups?page_size=2", OffsetParameter = "start" });
+
+        Assert.Equal([1, 2, 3], items.Select(i => (int)i!["id"]!));
+        Assert.Equal(["https://api.test/tas/api/operatorgroups?page_size=2", "https://api.test/tas/api/operatorgroups?page_size=2&start=2", "https://api.test/tas/api/operatorgroups?page_size=2&start=3"],
+            http.Requests.Select(r => r.Url));
+
+        var host = new RecordingHost();
+        Assert.Equal(2, (await ctx.Client.ListAsync(Get("/tas/api/operatorgroups"), host)).Count);
+        Assert.Contains(host.Warnings, w => w.Contains("206 Partial Content"));
+    }
+
+    [Fact]
     public async Task Relative_body_next_link_resolves_against_the_current_page()
     {
         // TOPdesk changes: { results, next } with a host-relative next link.

@@ -82,12 +82,16 @@ public sealed class SourceDefinition
     public string QueryParameters { get; init; } = Model.QueryStyles.Spec;
     /// <summary>Declared query parameters to leave out, e.g. a paging offset the engine sets itself.</summary>
     public List<string> HiddenQueryParameters { get; init; } = [];
+    /// <summary>Offset parameters (e.g. <c>pageStart</c>, <c>start</c>): hidden like those above, and the one a list declares is the engine's way to page through 206 Partial Content.</summary>
+    public List<string> OffsetParameters { get; init; } = [];
     /// <summary>Only resources whose list or item path matches one of these globs (<c>*</c> one segment, <c>**</c> any). Empty: all.</summary>
     public List<string> Include { get; init; } = [];
     /// <summary>Leave out resources whose list or item path matches one of these globs.</summary>
     public List<string> Exclude { get; init; } = [];
     /// <summary>Only these verbs (e.g. <c>["Get"]</c> for a read-only module). Null: whatever the spec supports.</summary>
     public List<string>? Verbs { get; init; }
+    /// <summary><c>English</c> (default): <c>branches</c> → <c>Branch</c>, <c>statuses</c> → <c>Status</c>. <c>Naive</c>: the PowerShell generator's rule, for its nouns.</summary>
+    public SingularRule Singular { get; init; } = SingularRule.English;
     /// <summary>Which candidate a module keeps when several spec files produce the same noun.</summary>
     public DuplicateNounRule DuplicateNouns { get; init; } = DuplicateNounRule.LatestApiVersion;
 
@@ -104,6 +108,12 @@ public sealed class SourceDefinition
     public Dictionary<string, string> Nouns { get; init; } = new(StringComparer.Ordinal);
     /// <summary>Body properties (JSON names) mandatory on New.</summary>
     public List<string> RequiredForNew { get; init; } = [];
+}
+
+public enum SingularRule
+{
+    English,
+    Naive,
 }
 
 public enum ServerUrlMode

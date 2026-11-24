@@ -6,6 +6,7 @@
   "engine": "Azure",
   "sources": [
     {
+      "singular": "Naive",
       "kind": "AzureCatalog",
       "convention": "Arm",
       "queryParameters": "OData",

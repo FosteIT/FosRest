@@ -6,6 +6,7 @@
   "engine": "Graph",
   "sources": [
     {
+      "singular": "Naive",
       "kind": "OpenApiTopLevel",
       "spec": "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/refs/heads/master/openapi/v1.0/default.yaml",
       "cacheFile": "v1.0.yaml",

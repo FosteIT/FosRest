@@ -80,6 +80,7 @@ so only one module's copies are visible. Binary cmdlets coexist.
 - `$filter` is URL-encoded for engines that ask for it (`EncodeFilter`: PartnerCenter, Defender, Power BI). The old Get
   cmdlets never passed the flag on.
 - One unusable path costs only its own resource. The old Azure build lost all of
-  `resources/…/templateSpecs.json` to one path ending in `/`.
+  `resources/…/templateSpecs.json` to one path ending in `/`. That path now generates too (`AzureBuiltInTemplateSpec`,
+  the one "resource only in new" in the Azure config comparison).
 - Graph and Azure draft in about 2–5 seconds each, rather than minutes.
 - Binary cmdlets have no `Get-Help` text yet; the old script cmdlets had comment-based help.

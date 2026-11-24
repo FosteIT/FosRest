@@ -14,9 +14,20 @@ public static partial class Naming
     }
 
     /// <summary>Naive English singular: <c>policies</c> → <c>policy</c>, <c>users</c> → <c>user</c>, <c>access</c> unchanged.</summary>
-    public static string Singular(string plural)
+    /// <param name="english">
+    /// Also handle <c>-ches/-shes/-sses/-xes/-zes</c> (<c>branches</c> → <c>branch</c>), <c>-uses</c> (<c>statuses</c> →
+    /// <c>status</c>) and leave words ending in <c>-us</c> or <c>-is</c> alone (<c>processingStatus</c>). Off, the rule is the
+    /// PowerShell generator's, which existing nouns (Azure's <c>diskAccesse</c>) depend on.
+    /// </param>
+    public static string Singular(string plural, bool english = false)
     {
         if (string.IsNullOrEmpty(plural)) throw new ArgumentException("Cannot singularize an empty name.", nameof(plural));
+        if (english)
+        {
+            if (plural.EndsWith("uses", StringComparison.OrdinalIgnoreCase)) return plural[..^2];
+            if (EsRegex().IsMatch(plural)) return plural[..^2];
+            if (plural.EndsWith("us", StringComparison.OrdinalIgnoreCase) || plural.EndsWith("is", StringComparison.OrdinalIgnoreCase)) return plural;
+        }
         if (IesRegex().IsMatch(plural)) return plural[..^3] + "y";
         if (SRegex().IsMatch(plural) && !plural.EndsWith("ss", StringComparison.OrdinalIgnoreCase)) return plural[..^1];
         return plural;
@@ -84,6 +95,7 @@ public static partial class Naming
 
     [GeneratedRegex("[^A-Za-z0-9]+")] private static partial Regex NonAlphanumericRegex();
     [GeneratedRegex("[a-z]ies$", RegexOptions.IgnoreCase)] private static partial Regex IesRegex();
+    [GeneratedRegex("(ch|sh|ss|x|z)es$", RegexOptions.IgnoreCase)] private static partial Regex EsRegex();
     [GeneratedRegex("[a-z]s$", RegexOptions.IgnoreCase)] private static partial Regex SRegex();
     [GeneratedRegex(@"\{(\w+)\}")] private static partial Regex PathParamRegex();
     [GeneratedRegex(@"\s+")] private static partial Regex WhitespaceRegex();

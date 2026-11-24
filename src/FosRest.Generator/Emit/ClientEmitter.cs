@@ -39,8 +39,8 @@ internal static class ClientEmitter
         w.Close().Close().Line();
 
         w.Line("internal EngineConfig EngineConfigFor(string engine) => Context.Engines.Get(engine);").Line();
-        w.Line("internal FosRestRequest Request(string engine, HttpMethod method, string resource, string? apiVersion, object? body = null) =>");
-        w.Line("    new() { Engine = engine, Method = method, Resource = resource, ApiVersion = apiVersion, Body = body };");
+        w.Line("internal FosRestRequest Request(string engine, HttpMethod method, string resource, string? apiVersion, object? body = null, string? offsetParameter = null) =>");
+        w.Line("    new() { Engine = engine, Method = method, Resource = resource, ApiVersion = apiVersion, Body = body, OffsetParameter = offsetParameter };");
 
         foreach (var r in m.Resources)
         {
@@ -79,7 +79,8 @@ internal static class ClientEmitter
             w.Open($"public IAsyncEnumerable<JsonNode?> ListAsync({Args(r.ListParams)}{QueryArg(r, r.ListQueryClass)}{Tail})");
             Checks(r.ListParams);
             w.Line($"var resource = {ApplyQuery(r, r.ListQueryClass, Path(r.ListPath))};");
-            w.Line("return _client.Context.Client.StreamAsync(_client.Request(Engine, HttpMethod.Get, resource, apiVersion), _client.Host, cancellationToken);");
+            var offset = c.OffsetParameter is { } o ? $", offsetParameter: {Naming.Literal(o)}" : "";
+            w.Line($"return _client.Context.Client.StreamAsync(_client.Request(Engine, HttpMethod.Get, resource, apiVersion{offset}), _client.Host, cancellationToken);");
             w.Close();
 
             if (!r.IsListOnly)

@@ -26,6 +26,11 @@ public sealed class FosRestRequest
     public string? AccessToken { get; init; }
     /// <summary>Extra request headers; these win over the auth header.</summary>
     public IReadOnlyDictionary<string, string>? Headers { get; init; }
+    /// <summary>
+    /// The operation's offset query parameter (TOPdesk's <c>pageStart</c> or <c>start</c>): when a list answers 206 Partial Content
+    /// with no next link, the next page is requested with this parameter raised by the items received so far.
+    /// </summary>
+    public string? OffsetParameter { get; init; }
 }
 
 /// <summary>
@@ -62,6 +67,7 @@ public sealed class FosRestClient
         }
 
         long itemCount = 0;
+        long? offset = null;
         while (true)
         {
             var response = await SendOnceAsync(call, uri, ct).ConfigureAwait(false);
@@ -102,6 +108,23 @@ public sealed class FosRestClient
                 pageValue = next;
                 uri = UriTools.SetQueryParam(uri, config.PageParamName!, pageValue);
                 call.Host.WriteVerbose($"Next page ({config.PageParamName}={pageValue}): {uri}");
+                continue;
+            }
+
+            if (response.Status == HttpStatusCode.PartialContent)
+            {
+                // More to come, but no link to it: raise the operation's offset parameter by what arrived (TOPdesk).
+                var pageItems = Items(body, config, allowSingle: false);
+                foreach (var item in pageItems) yield return item;
+                if (pageItems.Count == 0) yield break;
+                if (request.OffsetParameter is not { Length: > 0 } offsetParameter)
+                {
+                    call.Host.WriteWarning($"{config.Name} API returned 206 Partial Content for '{request.Resource}' with no way to request the rest; only the first {pageItems.Count} item(s) were read.");
+                    yield break;
+                }
+                offset = (offset ?? QueryValue(uri, offsetParameter) ?? 0) + pageItems.Count;
+                uri = UriTools.SetQueryParam(uri, offsetParameter, offset.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                call.Host.WriteVerbose($"Next page ({offsetParameter}={offset}): {uri}");
                 continue;
             }
 
@@ -146,7 +169,7 @@ public sealed class FosRestClient
 
     private sealed record Call(FosRestRequest Request, EngineConfig Config, string Uri, string? Token, byte[]? Body, IFosRestHost Host, HttpClient Http);
 
-    private sealed record Response(JsonNode? Body, string? NextLinkHeader, bool NotFound);
+    private sealed record Response(JsonNode? Body, string? NextLinkHeader, bool NotFound, HttpStatusCode Status = HttpStatusCode.OK);
 
     private async Task<Call> PrepareAsync(FosRestRequest request, IFosRestHost? host, CancellationToken ct)
     {
@@ -206,7 +229,7 @@ public sealed class FosRestClient
                     var linkHeader = config.NextLinkHeaderName is { } name && httpResponse.Headers.TryGetValues(name, out var values)
                         ? string.Join(", ", values)
                         : null;
-                    return new Response(Parse(text), linkHeader, NotFound: false);
+                    return new Response(Parse(text), linkHeader, NotFound: false, status);
                 }
 
                 if (status == HttpStatusCode.NotFound && config.NotFoundBehavior != NotFoundBehavior.Default)
@@ -336,6 +359,19 @@ public sealed class FosRestClient
         { Date: { } date } => date - _context.Time.GetUtcNow() is var wait && wait > TimeSpan.Zero ? wait : TimeSpan.Zero,
         _ => null,
     };
+
+    /// <summary>A whole-number query parameter's value in a URL, or null.</summary>
+    private static long? QueryValue(string uri, string name)
+    {
+        var q = uri.IndexOf('?');
+        if (q < 0) return null;
+        foreach (var pair in uri[(q + 1)..].Split('&'))
+        {
+            var parts = pair.Split('=', 2);
+            if (parts.Length == 2 && Uri.UnescapeDataString(parts[0]) == name && long.TryParse(Uri.UnescapeDataString(parts[1]), out var value)) return value;
+        }
+        return null;
+    }
 
     /// <summary>A next-page header that is just a URL (TOPdesk's <c>X-Next-Page-Url</c>), not an RFC 5988 Link value.</summary>
     private static string? BareUrl(string? header)

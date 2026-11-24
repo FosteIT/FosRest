@@ -123,6 +123,59 @@ public class SpecQueryTests
         finally { Directory.Delete(dir, recursive: true); }
     }
 
+    [Theory]
+    [InlineData("branches", "branch")]
+    [InlineData("statuses", "status")]
+    [InlineData("processingStatus", "processingStatus")]
+    [InlineData("addresses", "address")]
+    [InlineData("boxes", "box")]
+    [InlineData("analysis", "analysis")]
+    [InlineData("policies", "policy")]
+    [InlineData("persons", "person")]
+    [InlineData("diskAccesses", "diskAccess")]
+    public void English_singulars(string plural, string expected) => Assert.Equal(expected, Naming.Singular(plural, english: true));
+
+    [Fact]
+    public async Task A_folder_of_specs_qualifies_nouns_two_apis_share()
+    {
+        var dir = Directory.CreateTempSubdirectory("fosrest-test-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "specs"));
+            await File.WriteAllTextAsync(Path.Combine(dir, "specs", "supporting-files.yaml"), """
+                openapi: 3.0.0
+                paths:
+                  /persons: { get: {} }
+                  /persons/id/{id}: { get: {} }
+                """);
+            await File.WriteAllTextAsync(Path.Combine(dir, "specs", "general.yaml"), """
+                openapi: 3.0.0
+                paths:
+                  /persons: { get: {} }
+                  /reporting/1.0.0/roles: { get: {} }
+                  /serviceWindow/lookup/: { get: {} }
+                """);
+            var product = new ProductDefinition
+            {
+                Name = "TOPdesk",
+                Engine = new EngineReference("TOPdesk", new EngineConfig { Name = "TOPdesk", BaseUrl = "https://{topdesk_host}" }),
+                Sources =
+                [
+                    new SourceDefinition
+                    {
+                        Kind = SourceKind.SwaggerTopLevel, Spec = "specs/*", Convention = CrudConvention.Rest, ScopeTokens = [], ItemPathPatterns = ["{list}/id/{id}"],
+                        Module = "Fos.TOPdesk", Noun = "TOPdesk{Parent}{Singular}", CollisionNoun = "TOPdesk{Service}{Parent}{Singular}",
+                    },
+                ],
+            };
+            var result = await ProductDrafter.DraftAsync(product, new DraftOptions { ProductDirectory = dir, Log = new CollectingDraftLog() });
+            Assert.Empty(result.DiscoveryFailures);
+            Assert.Equal(["TOPdeskGeneralPerson", "TOPdeskReportingRole", "TOPdeskServiceWindowLookup", "TOPdeskSupportingFilesPerson"],
+                result.Modules["Fos.TOPdesk"].Select(c => c.Noun).Order());
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
     [Fact]
     public void Engine_definitions_are_emitted_as_initializers()
     {

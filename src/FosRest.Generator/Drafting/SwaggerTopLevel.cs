@@ -102,6 +102,8 @@ public static partial class SwaggerTopLevel
         public string QueryStyle { get; init; } = QueryStyles.OData;
         /// <summary>Declared query parameters to leave out, e.g. the paging offset the engine sets itself.</summary>
         public IReadOnlyList<string> HiddenQueryParameters { get; init; } = [];
+        /// <summary>Offset parameters, hidden too; the one the list operation declares becomes the config's <see cref="ResourceConfig.OffsetParameter"/>.</summary>
+        public IReadOnlyList<string> OffsetParameters { get; init; } = [];
     }
 
     public static ResourceConfig Draft(JsonObject document, DraftRequest r, IDraftLog log)
@@ -110,6 +112,7 @@ public static partial class SwaggerTopLevel
         var basePath = BasePath(document, r.ServerVariableParams);
         if (r.ServerPathOnly) basePath = PathOnly(basePath);
         var spec = r.QueryStyle == QueryStyles.Spec;
+        var hidden = r.HiddenQueryParameters.Concat(r.OffsetParameters).ToList();
 
         if (string.IsNullOrEmpty(r.ItemPath))
         {
@@ -120,7 +123,8 @@ public static partial class SwaggerTopLevel
                 Module = r.Module, Engine = r.Engine, Area = r.Area, Noun = r.Noun,
                 ListPathTemplate = basePath + r.ListPath, ApiVersion = r.ApiVersion, Verbs = ["Get"], Prefix = r.Prefix,
                 QueryStyle = r.QueryStyle,
-                ListQueryParameters = spec ? QueryParameters(document, paths.Prop(r.ListPath).Prop("get"), [], r.HiddenQueryParameters, r.Noun, log) : [],
+                ListQueryParameters = spec ? QueryParameters(document, paths.Prop(r.ListPath).Prop("get"), [], hidden, r.Noun, log) : [],
+                OffsetParameter = DeclaredParameter(document, paths.Prop(r.ListPath).Prop("get"), r.OffsetParameters),
             };
         }
 
@@ -202,8 +206,9 @@ public static partial class SwaggerTopLevel
             ResourcePathTemplate = resourcePath, ListPathTemplate = listPath, IdParam = idParamName, ApiVersion = r.ApiVersion,
             Verbs = verbs, CreateVerb = createVerb, UpdateVerb = updateVerb, Properties = properties, Prefix = r.Prefix,
             QueryStyle = r.QueryStyle,
-            ListQueryParameters = spec ? QueryParameters(document, listOps.Prop("get"), Naming.PathParams(listPath), r.HiddenQueryParameters, r.Noun, log) : [],
-            GetQueryParameters = spec ? QueryParameters(document, itemOps.Prop("get"), allPathParams, r.HiddenQueryParameters, r.Noun, log) : [],
+            ListQueryParameters = spec ? QueryParameters(document, listOps.Prop("get"), Naming.PathParams(listPath), hidden, r.Noun, log) : [],
+            OffsetParameter = DeclaredParameter(document, listOps.Prop("get"), r.OffsetParameters),
+            GetQueryParameters = spec ? QueryParameters(document, itemOps.Prop("get"), allPathParams, hidden, r.Noun, log) : [],
         };
     }
 
@@ -354,6 +359,16 @@ public static partial class SwaggerTopLevel
             result.Add(new QueryParameterConfig { Name = name, Param = param, Type = type, Explode = type == PropertyTypes.Array && explode, Description = p.Str("description") });
         }
         return result;
+    }
+
+    /// <summary>The first of <paramref name="candidates"/> the operation declares as a query parameter, or null.</summary>
+    internal static string? DeclaredParameter(JsonNode document, JsonNode? operation, IReadOnlyList<string> candidates)
+    {
+        if (candidates.Count == 0 || operation.Arr("parameters") is not { } parameters) return null;
+        var declared = parameters.Select(p => p.Str("$ref") is { } r ? Json.ResolveRef(document, r) : p)
+            .Where(p => string.Equals(p.Str("in"), "query", StringComparison.OrdinalIgnoreCase))
+            .Select(p => p.Str("name")).ToHashSet(StringComparer.Ordinal);
+        return candidates.FirstOrDefault(declared.Contains);
     }
 
     /// <summary>A server URL's path alone: <c>https://{topdesk_host}/tas/api</c> becomes <c>/tas/api</c>.</summary>

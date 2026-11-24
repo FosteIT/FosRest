@@ -73,8 +73,8 @@ public static class ProductDrafter
         if (options.KeepDuplicates)
         {
             // Every duplicate takes the noun its kept counterpart resolved to.
-            var nouns = deduped.ToDictionary(c => (c.Module.ToLowerInvariant(), c.DefaultNoun.ToLowerInvariant()), c => c.FinalNoun);
-            foreach (var c in candidates) c.FinalNoun = nouns[(c.Module.ToLowerInvariant(), c.DefaultNoun.ToLowerInvariant())];
+            var nouns = deduped.ToDictionary(c => (c.Module.ToLowerInvariant(), c.Service.ToLowerInvariant(), c.DefaultNoun.ToLowerInvariant()), c => c.FinalNoun);
+            foreach (var c in candidates) c.FinalNoun = nouns[(c.Module.ToLowerInvariant(), c.Service.ToLowerInvariant(), c.DefaultNoun.ToLowerInvariant())];
             deduped = candidates.ToList();
         }
 
@@ -108,7 +108,8 @@ public static class ProductDrafter
     internal static List<Candidate> Deduplicate(IReadOnlyList<Candidate> candidates, DuplicateNounRule? rule = null) =>
         candidates
             .Select((c, i) => (c, i))
-            .GroupBy(x => (x.c.Module.ToLowerInvariant(), x.c.DefaultNoun.ToLowerInvariant()))
+            // Per service: the same noun from two APIs in one module is two resources, left to ResolveNouns to qualify.
+            .GroupBy(x => (x.c.Module.ToLowerInvariant(), x.c.Service.ToLowerInvariant(), x.c.DefaultNoun.ToLowerInvariant()))
             .Select(g => (rule ?? g.First().c.Source.DuplicateNouns) == DuplicateNounRule.First
                 ? g.First()
                 : g.OrderByDescending(x => x.c.ApiVersion is { } v && !v.Contains("preview", StringComparison.OrdinalIgnoreCase))
@@ -153,6 +154,7 @@ public static class ProductDrafter
                 ItemPath = c.ItemPath, ListPath = c.ListPath, Module = c.Module, Engine = product.Engine.Name, Area = c.Area, Noun = c.FinalNoun,
                 IdParam = c.IdParam, ApiVersion = c.ApiVersion, Convention = c.Source.Convention, ServerVariableParams = c.Source.ServerVariableParams,
                 ServerPathOnly = c.Source.ServerUrl == ServerUrlMode.PathOnly, QueryStyle = c.Source.QueryParameters, HiddenQueryParameters = c.Source.HiddenQueryParameters,
+                OffsetParameters = c.Source.OffsetParameters,
                 Prefix = product.Prefix,
             }, log);
         }
@@ -194,6 +196,30 @@ public static class ProductDrafter
 
         var spec = source.Spec ?? throw new InvalidDataException($"Source of kind {source.Kind} needs a spec.");
         if (!SpecSource.IsUrl(spec)) spec = Path.GetFullPath(spec, options.ProductDirectory);
+
+        // A folder of specs (api-docs/specs/*): each file is its own spec, its name (up to the first '_') its {Service},
+        // so a noun two APIs share can be qualified per API.
+        if (!SpecSource.IsUrl(spec) && (spec.Contains('*') || spec.Contains('?')))
+        {
+            if (source.Kind != SourceKind.SwaggerTopLevel) throw new InvalidDataException("Only SwaggerTopLevel sources take a folder of specs.");
+            var folder = Path.GetDirectoryName(spec)!;
+            var files = Directory.Exists(folder) ? Directory.GetFiles(folder, Path.GetFileName(spec)).Order(StringComparer.Ordinal).ToList() : [];
+            if (files.Count == 0) throw new InvalidDataException($"No spec files match '{source.Spec}'.");
+            var all = new List<Candidate>();
+            foreach (var file in files)
+            {
+                var rawService = Path.GetFileNameWithoutExtension(file).Split('_')[0];
+                try
+                {
+                    all.AddRange(FromSwagger(SpecLoader.Load(file), file, source, engine, rawService, Naming.PascalCase(rawService), source.ApiVersion, result));
+                }
+                catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidDataException or YamlDotNet.Core.YamlException)
+                {
+                    result.DiscoveryFailures.Add(new DraftFailure("", "", file, ex.Message));
+                }
+            }
+            return all;
+        }
         var path = await SpecSource.ResolveAsync(spec, cacheDir, source.CacheFile, options.Update, options.Log.Info, ct);
         var document = SpecLoader.Load(path);
 
@@ -238,11 +264,12 @@ public static class ProductDrafter
     private static Candidate Make(SourceDefinition source, JsonObject document, string label, string engine, string rawService, string service, string? tag,
         string? itemPath, string listPath, string? idParam, string? apiVersion)
     {
-        var resource = listPath.Split('/')[^1];
-        var singular = Naming.PascalCase(Naming.Singular(resource));
+        var english = source.Singular == SingularRule.English;
+        var resource = listPath.TrimEnd('/').Split('/')[^1];
+        var singular = Naming.PascalCase(Naming.Singular(resource, english));
         string Expand(string template) => template
             .Replace("{Engine}", engine).Replace("{Service}", service).Replace("{Tag}", tag ?? "Misc")
-            .Replace("{Parent}", ParentToken(listPath, singular)).Replace("{Singular}", singular).Replace("{Resource}", Naming.PascalCase(resource));
+            .Replace("{Parent}", ParentToken(listPath, singular, english)).Replace("{Singular}", singular).Replace("{Resource}", Naming.PascalCase(resource));
 
         var noun = source.Nouns.TryGetValue(listPath, out var fixedNoun) || (itemPath is not null && source.Nouns.TryGetValue(itemPath, out fixedNoun)) ? fixedNoun
             : source.NounFromOperationId ? OperationIdNoun(document, engine, itemPath, listPath) ?? Expand(source.Noun) : Expand(source.Noun);
@@ -268,11 +295,13 @@ public static class ProductDrafter
     /// <c>Incident</c>), or nothing for a top-level collection or when the noun already starts with it
     /// (<c>/changes/changeStatuses</c>).
     /// </summary>
-    private static string ParentToken(string listPath, string singular)
+    private static string ParentToken(string listPath, string singular, bool english)
     {
-        var segments = listPath.Split('/', StringSplitOptions.RemoveEmptyEntries).Where(s => !s.StartsWith('{')).ToList();
+        // Placeholders and version segments (/reporting/1.0.0/roles) aren't names.
+        var segments = listPath.Split('/', StringSplitOptions.RemoveEmptyEntries)
+            .Where(s => !s.StartsWith('{') && !System.Text.RegularExpressions.Regex.IsMatch(s, @"^v?\d+([._-]\d+)*$")).ToList();
         if (segments.Count < 2) return "";
-        var parent = Naming.PascalCase(Naming.Singular(segments[^2]));
+        var parent = Naming.PascalCase(Naming.Singular(segments[^2], english));
         return singular.StartsWith(parent, StringComparison.OrdinalIgnoreCase) ? "" : parent;
     }
 
