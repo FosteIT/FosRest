@@ -14,15 +14,18 @@ public sealed class ProductDefinition
 {
     /// <summary>The family's name, e.g. <c>Graph</c>.</summary>
     public required string Name { get; init; }
-    /// <summary>Cmdlet prefix: <c>Get-PSGraphUser</c>.</summary>
-    public string Prefix { get; init; } = "PS";
+    /// <summary>Cmdlet prefix: <c>Get-FosTOPdeskIncident</c>.</summary>
+    public string Prefix { get; init; } = "Fos";
     /// <summary>Version stamped on every module and package.</summary>
     public string Version { get; init; } = "0.1.0";
     public string? Description { get; init; }
     public string Author { get; init; } = "Birk Føste";
     public string CompanyName { get; init; } = "Foste IT ApS";
-    /// <summary>Client package and namespace prefix: module <c>PS.Azure.Compute</c> gets package <c>FosRest.Azure.Compute</c>.</summary>
-    public string PackagePrefix { get; init; } = "FosRest";
+    /// <summary>
+    /// Client package and namespace prefix. A module named <c>{PackagePrefix}.X</c> (<c>Fos.TOPdesk</c>) gets the client package of the
+    /// same name, and the module assembly <c>Fos.TOPdesk.PowerShell</c>; any other module name <c>X</c> (or <c>PS.X</c>) gets <c>{PackagePrefix}.X</c>.
+    /// </summary>
+    public string PackagePrefix { get; init; } = "Fos";
 
     /// <summary>
     /// The engine: a registered engine's name (one of FosRest.Engine's built-ins, e.g. <c>Graph</c>), or a full engine
@@ -75,7 +78,7 @@ public sealed class SourceDefinition
 
     /// <summary>The API version cmdlets default to. <see cref="SourceKind.AzureCatalog"/> uses each spec file's version.</summary>
     public string? ApiVersion { get; init; }
-    public string Module { get; init; } = "PS.{Engine}";
+    public string Module { get; init; } = "Fos.{Engine}";
     public string Noun { get; init; } = "{Engine}{Singular}";
     /// <summary>The noun used when the default noun is produced by more than one service (or still collides afterwards).</summary>
     public string? CollisionNoun { get; init; }

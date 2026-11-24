@@ -1,0 +1,17 @@
+{
+  // Azure Resource Manager with the PowerShell generator's naming (PS.Azure.<Service>, Get-PSAzureDisk), for
+  // Compare-Microsoft.ps1. Real builds use FosRest.Modules' Fos.* product files.
+  "name": "Azure",
+  "prefix": "PS",
+  "engine": "Azure",
+  "sources": [
+    {
+      "kind": "AzureCatalog",
+      "convention": "Arm",
+      "module": "PS.Azure.{Service}",
+      "noun": "Azure{Singular}",
+      "collisionNoun": "Azure{Service}{Singular}",
+      "area": "API/{Singular}"
+    }
+  ]
+}

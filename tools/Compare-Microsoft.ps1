@@ -17,7 +17,7 @@
     Needs the PowerShell generator's output first: -RunOldBuilds runs FosRest.Modules' PS.Graph and PS.Azure build.ps1
     and snapshots out/ and ResourceConfig/ into artifacts/baseline/.
 .PARAMETER ModulesRepo
-    The FosRest.Modules checkout (with PS.Graph/product.json and PS.Azure/product.json). Default: ../FosRest.Modules.
+    The FosRest.Modules checkout: its PS.Graph and PS.Azure build.ps1 make the baseline, and their api-docs spec caches are reused.
 .PARAMETER AzureServices
     The Azure services to compare.
 .PARAMETER RunOldBuilds
@@ -66,13 +66,17 @@ $fosrest = Join-Path $root 'src\FosRest.Generator.Cli\bin\Release\net8.0\fosrest
 $compareConfigs = Join-Path $root 'tools\FosRest.Compare\bin\Release\net10.0\FosRest.Compare.exe'
 $compareModules = Join-Path $root 'tools\FosRest.CompareModules\bin\Release\net10.0\FosRest.CompareModules.exe'
 $oldEngine = Join-Path $root 'FosRest.Engine\FosRest.Engine.psd1'
-$graphProduct = Join-Path $ModulesRepo 'PS.Graph\product.json'
-$azureProduct = Join-Path $ModulesRepo 'PS.Azure\product.json'
+# The old generator's naming (PS.Graph, Get-PSGraphUser), so both sides line up; real builds use Fos.* product files.
+$graphProduct = Join-Path $PSScriptRoot 'compare-products\graph.json'
+$azureProduct = Join-Path $PSScriptRoot 'compare-products\azure.json'
+# Reuse the specs FosRest.Modules' builds already downloaded.
+$graphCache = @('--spec-cache', (Join-Path $ModulesRepo 'PS.Graph\api-docs'))
+$azureCache = @('--spec-cache', (Join-Path $ModulesRepo 'PS.Azure\api-docs'), '--azure-repo-cache', (Join-Path $ModulesRepo 'PS.Azure\.cache'))
 $services = $AzureServices -join ','
 
 Write-Host '1. Resource configs' -ForegroundColor Cyan
-Invoke-Native $fosrest @('draft', $graphProduct, '--out', "$work\Graph", '--clean')
-Invoke-Native $fosrest @('draft', $azureProduct, '--out', "$work\Azure-all", '--clean', '--keep-duplicates', '--service', $services)
+Invoke-Native $fosrest (@('draft', $graphProduct, '--out', "$work\Graph", '--clean') + $graphCache)
+Invoke-Native $fosrest (@('draft', $azureProduct, '--out', "$work\Azure-all", '--clean', '--keep-duplicates', '--service', $services) + $azureCache)
 Invoke-Native $compareConfigs @('configs', '--title', 'Graph v1.0: resource configs', '--old', "$baseline\Graph\PS-Graph-bulk.json", '--new', "$work\Graph\ResourceConfig",
     '--report', "$work\1-graph-configs.md", '--details', "$work\1-graph-configs.tsv")
 Invoke-Native $compareConfigs @('configs', '--title', 'Azure: resource configs, per spec file', '--old', "$baseline\Azure\ResourceConfig", '--new', "$work\Azure-all\ResourceConfig",
@@ -92,7 +96,7 @@ foreach ($family in @(
         '--engines', $family.Name, '--title', "$($family.Name): cmdlets and calls, built from the old generator's resource configs", '--report', "$work\2-$($family.Name.ToLower())-modules-same-configs.md", '--details', "$work\2-$($family.Name.ToLower())-modules-same-configs.tsv")
 }
 
-Invoke-Native $fosrest @('build', $graphProduct, '--out', "$work\Graph")
+Invoke-Native $fosrest (@('build', $graphProduct, '--out', "$work\Graph") + $graphCache)
 Invoke-Native $compareModules @('--old-engine', $oldEngine, '--old-modules', "$baseline\Graph\out", '--new-modules', "$work\Graph\modules",
     '--engines', 'Graph', '--title', 'Graph v1.0: cmdlets and calls, built from the new drafts', '--report', "$work\3-graph-modules-new-drafts.md", '--details', "$work\3-graph-modules-new-drafts.tsv")
 

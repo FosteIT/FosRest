@@ -29,6 +29,8 @@ internal static class Program
           --no-compile         write the projects but don't build them
           --fosrest-src <dir>  reference FosRest.Engine from this src folder (default: the checkout this tool runs from)
           --engine-package     reference FosRest.Engine from NuGet packages instead
+          --spec-cache <dir>   where downloaded specs are cached (default: api-docs/ beside the product file)
+          --azure-repo-cache <dir>  where the azure-rest-api-specs clone lives (default: .cache/ beside the product file)
           --verbose            more output
         """;
 
@@ -131,6 +133,8 @@ internal static class Program
             Services = options.Services,
             DuplicateNouns = options.DuplicateNouns,
             KeepDuplicates = options.KeepDuplicates,
+            SpecCacheDirectory = options.SpecCache is null ? null : Path.GetFullPath(options.SpecCache),
+            AzureRepositoryCache = options.AzureRepoCache is null ? null : Path.GetFullPath(options.AzureRepoCache),
             Log = log,
         });
 
@@ -165,6 +169,8 @@ internal sealed class CliOptions
     public bool NoCompile { get; private set; }
     public bool EnginePackage { get; private set; }
     public string? FosRestSource { get; private set; }
+    public string? SpecCache { get; private set; }
+    public string? AzureRepoCache { get; private set; }
 
     public static CliOptions Parse(IEnumerable<string> args)
     {
@@ -185,6 +191,8 @@ internal sealed class CliOptions
                 case "--no-compile": o.NoCompile = true; break;
                 case "--engine-package": o.EnginePackage = true; break;
                 case "--fosrest-src": o.FosRestSource = Next("--fosrest-src"); break;
+                case "--spec-cache": o.SpecCache = Next("--spec-cache"); break;
+                case "--azure-repo-cache": o.AzureRepoCache = Next("--azure-repo-cache"); break;
                 case "--clean": o.Clean = true; break;
                 case "--verbose": o.Verbose = true; break;
                 case "--duplicate-nouns": o.DuplicateNouns = Enum.Parse<DuplicateNounRule>(Next("--duplicate-nouns"), ignoreCase: true); break;

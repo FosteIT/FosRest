@@ -32,11 +32,25 @@ public class EmitTests
     [Fact]
     public void Module_names_derive_from_the_module()
     {
+        var c = Config("TOPdeskIncident", "TOPdesk");
+        c.Prefix = "Fos";
+        var m = ModuleModel.Create(Product, "Fos.TOPdesk", [c]);
+        Assert.Equal("Fos.TOPdesk", m.ClientProject);
+        Assert.Equal("Fos.TOPdesk", m.ClientNamespace);
+        // The module shares the client's name, so its own assembly can't.
+        Assert.Equal("Fos.TOPdesk.PowerShell", m.PowerShellAssembly);
+        Assert.Equal("TOPdeskClient", m.ClientClass);
+        Assert.Equal("Incident", m.Resources[0].OperationsProperty);
+        Assert.Equal(["Connect-FosTOPdesk", "Disconnect-FosTOPdesk", "Get-FosTOPdeskIncident", "Invoke-FosTOPdeskRequest", "New-FosTOPdeskIncident", "Remove-FosTOPdeskIncident", "Set-FosTOPdeskIncident"], m.CmdletNames);
+    }
+
+    [Fact]
+    public void Legacy_PS_module_names_still_map_to_a_client()
+    {
         var m = ModuleModel.Create(Product, "PS.Azure.Compute", [Config("AzureDisk", "Azure")]);
-        Assert.Equal("FosRest.Azure.Compute", m.ClientNamespace);
+        Assert.Equal("Fos.Azure.Compute", m.ClientProject);
         Assert.Equal("AzureComputeClient", m.ClientClass);
         Assert.Equal("Disk", m.Resources[0].OperationsProperty);
-        Assert.Equal(["Connect-PSAzure", "Disconnect-PSAzure", "Get-PSAzureDisk", "Invoke-PSAzureRequest", "New-PSAzureDisk", "Remove-PSAzureDisk", "Set-PSAzureDisk"], m.CmdletNames);
     }
 
     [Fact]

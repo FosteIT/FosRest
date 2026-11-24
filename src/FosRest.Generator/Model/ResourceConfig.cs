@@ -10,13 +10,13 @@ namespace FosRest.Generator.Model;
 /// </summary>
 public sealed class ResourceConfig
 {
-    /// <summary>The PowerShell module it goes in, e.g. <c>PS.Azure.Compute</c>.</summary>
+    /// <summary>The PowerShell module it goes in, e.g. <c>Fos.TOPdesk</c>.</summary>
     public required string Module { get; set; }
     /// <summary>The engine its requests go to.</summary>
     public required string Engine { get; set; }
     /// <summary>A folder for its generated files, e.g. <c>API/Users</c>.</summary>
     public string Area { get; set; } = "API";
-    /// <summary>The cmdlet noun after the prefix: <c>GraphUser</c> makes <c>Get-PSGraphUser</c>.</summary>
+    /// <summary>The cmdlet noun after the prefix: <c>TOPdeskIncident</c> makes <c>Get-FosTOPdeskIncident</c>.</summary>
     public required string Noun { get; set; }
     /// <summary>The item path, with <see cref="IdParam"/> as its last placeholder. Null for a list-only resource.</summary>
     public string? ResourcePathTemplate { get; set; }
@@ -32,8 +32,8 @@ public sealed class ResourceConfig
     /// <summary><c>Patch</c> or <c>Put</c>.</summary>
     public string? UpdateVerb { get; set; }
     public List<PropertyConfig> Properties { get; set; } = [];
-    /// <summary>The cmdlet prefix, e.g. <c>PS</c>.</summary>
-    public string Prefix { get; set; } = "PS";
+    /// <summary>The cmdlet prefix, e.g. <c>Fos</c>.</summary>
+    public string Prefix { get; set; } = "Fos";
 
     public bool IsListOnly => string.IsNullOrEmpty(IdParam) || string.IsNullOrEmpty(ResourcePathTemplate);
 

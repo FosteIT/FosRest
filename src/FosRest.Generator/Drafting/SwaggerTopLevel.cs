@@ -81,7 +81,7 @@ public static partial class SwaggerTopLevel
         public CrudConvention Convention { get; init; } = CrudConvention.Arm;
         /// <summary>Server URL variables left as path placeholders rather than filled with their defaults.</summary>
         public IReadOnlyList<string> ServerVariableParams { get; init; } = [];
-        public string Prefix { get; init; } = "PS";
+        public string Prefix { get; init; } = "Fos";
     }
 
     public static ResourceConfig Draft(JsonObject document, DraftRequest r, IDraftLog log)

@@ -29,6 +29,11 @@ PowerShell implementation above stays until the C# one reaches parity.
 | `src/FosRest.Engine.PowerShell` | the `FosRest.Engine` PowerShell module (binary), and the base every generated module's cmdlets build on | done |
 | `src/FosRest.Generator`, `src/FosRest.Generator.Cli` | the `fosrest` dotnet tool: spec in, a client library and a binary module per API out, driven by a product JSON | Graph and Azure (OpenAPI top-level, Swagger, Azure catalog) done and compared against the PowerShell generator, see [docs/comparison.md](docs/comparison.md); OData `$metadata`, JSON-RPC and the other FosRest.Modules families next |
 
+Generated products are named `Fos.{Vendor}` in every language: the PowerShell module `Fos.TOPdesk` (cmdlets
+`Get-FosTOPdeskIncident`, assembly `Fos.TOPdesk.PowerShell.dll`), the NuGet package and namespace `Fos.TOPdesk`. FosRest
+is the generator and runtime (`FosRest.Engine`); `Fos.*` is what it produces. The old generator's `PS.*` names and `PS`
+cmdlet prefix are gone, except in `tools/compare-products/`, which keeps them to compare against its output.
+
 Needs the .NET 10 SDK to build. The libraries target `net8.0`, so the modules run on PowerShell 7.4 and later
 (Windows PowerShell 5.1 is not supported).
 

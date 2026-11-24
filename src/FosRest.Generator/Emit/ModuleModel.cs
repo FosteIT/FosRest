@@ -13,6 +13,8 @@ public sealed class ModuleModel
     public required string ClientNamespace { get; init; }
     public required string ClientClass { get; init; }
     public required string PowerShellNamespace { get; init; }
+    /// <summary>The module's assembly, <c>Fos.TOPdesk.PowerShell</c> - never the client's name, which the module may share.</summary>
+    public string PowerShellAssembly => PowerShellNamespace;
     public required string Prefix { get; init; }
     public required IReadOnlyList<ResourceModel> Resources { get; init; }
     /// <summary>Engines the module's resources call, in first-use order.</summary>
@@ -34,7 +36,11 @@ public sealed class ModuleModel
 
     public static ModuleModel Create(ProductDefinition product, string moduleName, IReadOnlyList<ResourceConfig> configs)
     {
-        var tail = moduleName.StartsWith("PS.", StringComparison.OrdinalIgnoreCase) ? moduleName[3..] : moduleName;
+        // Fos.TOPdesk: the client package shares the module's name. PS.X or a bare X: the client is {PackagePrefix}.X.
+        var ownPrefix = product.PackagePrefix + ".";
+        var tail = moduleName.StartsWith(ownPrefix, StringComparison.OrdinalIgnoreCase) ? moduleName[ownPrefix.Length..]
+            : moduleName.StartsWith("PS.", StringComparison.OrdinalIgnoreCase) ? moduleName[3..]
+            : moduleName;
         var clientProject = $"{product.PackagePrefix}.{tail}";
         var warnings = new List<string>();
 

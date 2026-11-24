@@ -151,7 +151,8 @@ foreach (var name in resourceCommands)
                     || f.Name.Replace("@", "").Replace(".", "").Equals(p, StringComparison.OrdinalIgnoreCase));
                 var expected = np[p].Type == "Hashtable" ? """{"k":"v","n":1}""" : """["a",2]""";
                 if (field.Value.ValueKind == JsonValueKind.Undefined) Diff("new-only check: field missing from body", subject, p);
-                else if (Normalize(field.Value.GetRawText()) != Normalize(expected)) Diff("new-only check: field has wrong JSON", subject, $"{p}: {field.Value.GetRawText()}");
+                // Hashtable keys come out in no fixed order, so compare as JSON, not as text.
+                else if (!JsonEqual(field.Value, JsonDocument.Parse(expected).RootElement)) Diff("new-only check: field has wrong JSON", subject, $"{p}: {field.Value.GetRawText()}");
                 else newOnlyPassed++;
             }
         }

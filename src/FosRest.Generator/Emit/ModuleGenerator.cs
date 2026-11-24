@@ -47,10 +47,10 @@ public static class ModuleGenerator
             result.Modules.Add(m);
 
             var clientDir = Path.Combine(src, m.ModuleName, m.ClientProject);
-            var psDir = Path.Combine(src, m.ModuleName, m.ModuleName);
+            var psDir = Path.Combine(src, m.ModuleName, m.PowerShellAssembly);
             Write(Path.Combine(clientDir, m.ClientProject + ".csproj"), ProjectEmitter.ClientProject(m));
             Write(Path.Combine(clientDir, m.ClientClass + ".cs"), ClientEmitter.Client(m));
-            Write(Path.Combine(psDir, m.ModuleName + ".csproj"), ProjectEmitter.PowerShellProject(m));
+            Write(Path.Combine(psDir, m.PowerShellAssembly + ".csproj"), ProjectEmitter.PowerShellProject(m));
             Write(Path.Combine(psDir, m.ModuleName + ".psd1"), ProjectEmitter.Manifest(m));
             Write(Path.Combine(psDir, "Engines.cs"), CmdletEmitter.Engines(m));
             foreach (var r in m.Resources)
@@ -60,7 +60,7 @@ public static class ModuleGenerator
                 Write(Path.Combine(psDir, area, Naming.Identifier(r.Config.Noun) + ".Commands.cs"), CmdletEmitter.Resource(m, r));
             }
             projects.Add(Path.GetRelativePath(outDir, Path.Combine(clientDir, m.ClientProject + ".csproj")));
-            projects.Add(Path.GetRelativePath(outDir, Path.Combine(psDir, m.ModuleName + ".csproj")));
+            projects.Add(Path.GetRelativePath(outDir, Path.Combine(psDir, m.PowerShellAssembly + ".csproj")));
         }
 
         // Source left over from resources or modules that are gone would otherwise still compile.
