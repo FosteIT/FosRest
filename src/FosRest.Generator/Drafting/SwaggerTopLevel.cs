@@ -33,11 +33,16 @@ public static partial class SwaggerTopLevel
     /// tokens - true top-level resources, not nested children - then every placeholder-free GET path no item
     /// path claimed, as a list-only resource.
     /// </summary>
-    public static IReadOnlyList<SwaggerCandidate> Discover(JsonObject document, IReadOnlyList<string>? scopeTokens = null)
+    /// <param name="itemPathPatterns">
+    /// How an item path relates to its collection, tried in order: <c>{list}/{id}</c> (the default and always first) and,
+    /// e.g., <c>{list}/id/{id}</c> for TOPdesk's <c>/incidents/id/{id}</c>.
+    /// </param>
+    public static IReadOnlyList<SwaggerCandidate> Discover(JsonObject document, IReadOnlyList<string>? scopeTokens = null, IReadOnlyList<string>? itemPathPatterns = null)
     {
         scopeTokens ??= ArmScopeTokens;
         var paths = document.Obj("paths");
         if (paths is null) return [];
+        var extraPatterns = (itemPathPatterns ?? []).Where(p => p != "{list}/{id}").Select(PatternRegex).ToList();
 
         var results = new List<SwaggerCandidate>();
         foreach (var (itemPath, ops) in paths)
@@ -47,9 +52,16 @@ public static partial class SwaggerTopLevel
 
             var idParam = idMatch.Groups[1].Value;
             var listPath = itemPath[..^idMatch.Value.Length].TrimEnd('/');
+            var listOps = listPath.Length == 0 ? null : paths.Prop(listPath);
+            if (!listOps.Has("get"))
+            {
+                // The collection may sit further up: /incidents for /incidents/id/{id}.
+                var alternative = extraPatterns.Select(p => p.Match(itemPath)).FirstOrDefault(m => m.Success && paths.Prop(m.Groups["list"].Value).Has("get"));
+                if (alternative is null) continue;
+                listPath = alternative.Groups["list"].Value;
+                listOps = paths.Prop(listPath);
+            }
             if (listPath.Length == 0) continue;
-            var listOps = paths.Prop(listPath);
-            if (!listOps.Has("get")) continue;
 
             var others = ParamRegex().Matches(itemPath).Select(m => m.Groups[1].Value)
                 .Where(t => !string.Equals(t, idParam, StringComparison.OrdinalIgnoreCase));
@@ -58,6 +70,8 @@ public static partial class SwaggerTopLevel
             results.Add(new SwaggerCandidate(itemPath, listPath, idParam, ops.Has("put"), ops.Has("patch"), ops.Has("delete"), listOps.Has("post")));
         }
 
+        // A collection with several item paths (/incidents/id/{id}, /incidents/number/{number}) keeps the first.
+        results = results.GroupBy(r => r.ListPath, StringComparer.Ordinal).Select(g => g.First()).ToList();
         var claimed = results.Select(r => r.ListPath).ToHashSet(StringComparer.Ordinal);
         foreach (var (path, ops) in paths)
         {
@@ -81,13 +95,21 @@ public static partial class SwaggerTopLevel
         public CrudConvention Convention { get; init; } = CrudConvention.Arm;
         /// <summary>Server URL variables left as path placeholders rather than filled with their defaults.</summary>
         public IReadOnlyList<string> ServerVariableParams { get; init; } = [];
+        /// <summary>Keep only the path of the spec's server URL (<c>/tas/api</c>) - the host comes from the engine or the session.</summary>
+        public bool ServerPathOnly { get; init; }
         public string Prefix { get; init; } = "Fos";
+        /// <summary><see cref="QueryStyles.Spec"/>: draft the operations' declared query parameters.</summary>
+        public string QueryStyle { get; init; } = QueryStyles.OData;
+        /// <summary>Declared query parameters to leave out, e.g. the paging offset the engine sets itself.</summary>
+        public IReadOnlyList<string> HiddenQueryParameters { get; init; } = [];
     }
 
     public static ResourceConfig Draft(JsonObject document, DraftRequest r, IDraftLog log)
     {
         var paths = document.Obj("paths");
         var basePath = BasePath(document, r.ServerVariableParams);
+        if (r.ServerPathOnly) basePath = PathOnly(basePath);
+        var spec = r.QueryStyle == QueryStyles.Spec;
 
         if (string.IsNullOrEmpty(r.ItemPath))
         {
@@ -97,6 +119,8 @@ public static partial class SwaggerTopLevel
             {
                 Module = r.Module, Engine = r.Engine, Area = r.Area, Noun = r.Noun,
                 ListPathTemplate = basePath + r.ListPath, ApiVersion = r.ApiVersion, Verbs = ["Get"], Prefix = r.Prefix,
+                QueryStyle = r.QueryStyle,
+                ListQueryParameters = spec ? QueryParameters(document, paths.Prop(r.ListPath).Prop("get"), [], r.HiddenQueryParameters, r.Noun, log) : [],
             };
         }
 
@@ -177,6 +201,9 @@ public static partial class SwaggerTopLevel
             Module = r.Module, Engine = r.Engine, Area = r.Area, Noun = r.Noun,
             ResourcePathTemplate = resourcePath, ListPathTemplate = listPath, IdParam = idParamName, ApiVersion = r.ApiVersion,
             Verbs = verbs, CreateVerb = createVerb, UpdateVerb = updateVerb, Properties = properties, Prefix = r.Prefix,
+            QueryStyle = r.QueryStyle,
+            ListQueryParameters = spec ? QueryParameters(document, listOps.Prop("get"), Naming.PathParams(listPath), r.HiddenQueryParameters, r.Noun, log) : [],
+            GetQueryParameters = spec ? QueryParameters(document, itemOps.Prop("get"), allPathParams, r.HiddenQueryParameters, r.Noun, log) : [],
         };
     }
 
@@ -283,6 +310,64 @@ public static partial class SwaggerTopLevel
         }
         return deduped;
     }
+
+    /// <summary>
+    /// An operation's declared query parameters as cmdlet parameters: Swagger 2's <c>type</c>/<c>collectionFormat</c> and
+    /// OpenAPI 3's <c>schema</c>/<c>explode</c>, with <c>$ref</c>'d parameters resolved. A name that would clash with a path
+    /// parameter, a common parameter, -APIVersion or another query parameter is left out with a warning.
+    /// </summary>
+    internal static List<QueryParameterConfig> QueryParameters(JsonNode document, JsonNode? operation, IReadOnlyList<string> pathParams,
+        IReadOnlyList<string> hidden, string noun, IDraftLog log)
+    {
+        var result = new List<QueryParameterConfig>();
+        if (operation.Arr("parameters") is not { } parameters) return result;
+        var taken = new HashSet<string>(pathParams, StringComparer.OrdinalIgnoreCase) { "APIVersion" };
+
+        foreach (var raw in parameters)
+        {
+            var p = raw.Str("$ref") is { } reference ? Json.ResolveRef(document, reference) : raw;
+            if (!string.Equals(p.Str("in"), "query", StringComparison.OrdinalIgnoreCase) || p.Str("name") is not { Length: > 0 } name) continue;
+            if (hidden.Contains(name, StringComparer.OrdinalIgnoreCase)) continue;
+
+            var param = Naming.PascalCase(name);
+            if (param.Length == 0 || Naming.CommonParameters.Contains(param) || !taken.Add(param))
+            {
+                log.Warn($"{noun}: query parameter '{name}' would be -{param}, which is taken; left out.");
+                continue;
+            }
+
+            var schema = p.Prop("schema") ?? p;
+            if (schema.Str("$ref") is { } schemaRef && Json.ResolveRef(document, schemaRef) is { } resolved) schema = resolved;
+            var type = schema.SchemaType() switch
+            {
+                "boolean" => PropertyTypes.Bool,
+                "integer" => schema.Str("format") == "int64" ? PropertyTypes.Long : PropertyTypes.Int,
+                "number" => PropertyTypes.Decimal,
+                "array" => PropertyTypes.Array,
+                _ => PropertyTypes.String,
+            };
+            // OpenAPI 3 query arrays explode by default; Swagger 2 joins with commas unless collectionFormat is multi.
+            var explode = p.Prop("schema") is not null
+                ? p.Prop("explode") is not JsonValue e || e.GetValueKind() != JsonValueKind.False
+                : string.Equals(p.Str("collectionFormat"), "multi", StringComparison.OrdinalIgnoreCase);
+
+            result.Add(new QueryParameterConfig { Name = name, Param = param, Type = type, Explode = type == PropertyTypes.Array && explode, Description = p.Str("description") });
+        }
+        return result;
+    }
+
+    /// <summary>A server URL's path alone: <c>https://{topdesk_host}/tas/api</c> becomes <c>/tas/api</c>.</summary>
+    internal static string PathOnly(string url)
+    {
+        var scheme = url.IndexOf("://", StringComparison.Ordinal);
+        if (scheme < 0) return url;
+        var slash = url.IndexOf('/', scheme + 3);
+        return slash < 0 ? "" : url[slash..].TrimEnd('/');
+    }
+
+    /// <summary>An item path pattern as a regex: <c>{list}/id/{id}</c> matches <c>/incidents/id/{id}</c> with list <c>/incidents</c>.</summary>
+    private static Regex PatternRegex(string pattern) =>
+        new("^" + Regex.Escape(pattern).Replace(@"\{list}", "(?<list>.+)").Replace(@"\{id}", @"\{(?<id>[^/{}]+)\}") + "$");
 
     private static string MapType(string? type) => type switch
     {

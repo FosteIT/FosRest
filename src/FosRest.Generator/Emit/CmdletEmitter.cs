@@ -29,6 +29,46 @@ internal static class CmdletEmitter
 
             switch (verb)
             {
+                case "Get" when r.SpecQuery && r.IsListOnly:
+                    w.Doc($"Lists {Naming.XmlDoc(c.Noun)} resources from {Naming.XmlDoc(c.Engine)} - list only, there is no get-by-id operation.");
+                    w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)})]").Line("[OutputType(typeof(PSObject))]");
+                    w.Open($"public sealed class {cls} : FosRestQueryListCmdlet");
+                    w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
+                    PathParameters(w, r.ListParams, null);
+                    QueryParameters(w, r.ListQuery, null);
+                    w.Line().Open("protected override Task ProcessRecordAsync()");
+                    w.Line($"var operations = {Client()};");
+                    var listOnlyQuery = BuildQuery(w, r.ListQueryClass, r.ListQuery, "query");
+                    w.Line($"return base.WriteListAsync(operations.ListAsync({PathArgs(r.ListParams)}{listOnlyQuery}{Tail}));");
+                    w.Close().Close();
+                    break;
+
+                case "Get" when r.SpecQuery:
+                {
+                    w.Doc($"Gets {Naming.XmlDoc(c.Noun)} resources from {Naming.XmlDoc(c.Engine)}: all of them (List mode), or one by -{Naming.XmlDoc(c.IdParam)} (Get mode).");
+                    w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)}, DefaultParameterSetName = \"List\")]").Line("[OutputType(typeof(PSObject))]");
+                    w.Open($"public sealed class {cls} : FosRestQueryGetCmdlet");
+                    w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
+                    PathParameters(w, r.ListParams, null);
+                    PathParameters(w, r.ItemParams.Where(p => !r.ListParams.Contains(p)), "\"Get\"");
+                    // A parameter both operations declare (TOPdesk's fields) is one parameter, in both modes.
+                    var shared = r.ListQuery.Where(l => r.GetQuery.Any(g => g.Config.Param == l.Config.Param && g.Config.Type == l.Config.Type)).Select(q => q.Config.Param).ToHashSet();
+                    QueryParameters(w, r.ListQuery.Where(q => shared.Contains(q.Config.Param)), null);
+                    QueryParameters(w, r.ListQuery.Where(q => !shared.Contains(q.Config.Param)), "\"List\"");
+                    QueryParameters(w, r.GetQuery.Where(q => !shared.Contains(q.Config.Param) && !r.ListQuery.Any(l => l.Config.Param == q.Config.Param)), "\"Get\"");
+                    w.Line().Open("protected override Task ProcessRecordAsync()");
+                    w.Line($"var operations = {Client()};");
+                    w.Open("if (base.IsGetMode)");
+                    // A get parameter named like a list one of another type has no property of its own; it is left out.
+                    var getQuery = BuildQuery(w, r.GetQueryClass, r.GetQuery.Where(g => !r.ListQuery.Any(l => l.Config.Param == g.Config.Param && l.Config.Type != g.Config.Type)).ToList(), "query");
+                    w.Line($"return base.WriteGetAsync(operations.GetAsync({PathArgs(r.ItemParams)}{getQuery}{Tail}));");
+                    w.Close();
+                    var listQuery = BuildQuery(w, r.ListQueryClass, r.ListQuery, "listQuery");
+                    w.Line($"return base.WriteListAsync(operations.ListAsync({PathArgs(r.ListParams)}{listQuery}{Tail}));");
+                    w.Close().Close();
+                    break;
+                }
+
                 case "Get" when r.IsListOnly:
                     w.Doc($"Lists {Naming.XmlDoc(c.Noun)} resources from {Naming.XmlDoc(c.Engine)} - list only, there is no get-by-id operation.");
                     w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)})]").Line("[OutputType(typeof(PSObject))]");
@@ -100,6 +140,33 @@ internal static class CmdletEmitter
             }
         }
         return w.ToString();
+    }
+
+    /// <summary>Declares the cmdlet's query parameters, in one parameter set or (null) all of them.</summary>
+    private static void QueryParameters(CodeWriter w, IEnumerable<QueryModel> parameters, string? parameterSet)
+    {
+        foreach (var q in parameters)
+        {
+            var id = Naming.Identifier(q.Config.Param);
+            w.Line();
+            if (q.Config.Description is { } d) w.Doc($"<para type=\"description\">{Naming.XmlDoc(d)}</para>");
+            w.Line(parameterSet is null ? "[Parameter]" : $"[Parameter(ParameterSetName = {parameterSet})]");
+            if (id != q.Config.Param) w.Line($"[Alias({Naming.Literal(q.Config.Param)})]");
+            w.Line($"public {q.ParameterType} {id} {{ get; set; }}");
+        }
+    }
+
+    /// <summary>Writes the lines filling a query object from the bound parameters; returns the argument to pass ("" when the call takes none).</summary>
+    private static string BuildQuery(CodeWriter w, string? queryClass, IReadOnlyList<QueryModel> parameters, string variable)
+    {
+        if (queryClass is null) return "";
+        w.Line($"var {variable} = new {queryClass}();");
+        foreach (var q in parameters)
+        {
+            var id = Naming.Identifier(q.Config.Param);
+            w.Line($"if (base.IsBound({Naming.Literal(id)})) {variable}.{q.CSharpName} = {q.ValueFrom("this." + id)};");
+        }
+        return variable + ", ";
     }
 
     private static void PathParameters(CodeWriter w, IEnumerable<string> names, string? parameterSet)

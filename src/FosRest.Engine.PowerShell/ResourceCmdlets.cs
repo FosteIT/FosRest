@@ -88,6 +88,27 @@ public abstract class FosRestListCmdlet : FosRestResourceCmdlet
     protected Task WriteListAsync(IAsyncEnumerable<JsonNode?> items) => WarnOnFailureAsync(() => WriteItemsAsync(items));
 }
 
+/// <summary>
+/// A generated <c>Get-</c> cmdlet with List and Get modes whose query parameters are the ones the API declares
+/// (TOPdesk's -Query, -Fields, -PageSize, ...) rather than OData's. The generated class declares them.
+/// </summary>
+public abstract class FosRestQueryGetCmdlet : FosRestResourceCmdlet
+{
+    protected bool IsGetMode => ParameterSetName == "Get";
+
+    /// <summary>Writes every item of a list, page by page; a failure is a warning.</summary>
+    protected Task WriteListAsync(IAsyncEnumerable<JsonNode?> items) => WarnOnFailureAsync(() => WriteItemsAsync(items));
+
+    /// <summary>Writes a single resource; a failure is a warning.</summary>
+    protected Task WriteGetAsync(Task<JsonNode?> item) => WarnOnFailureAsync(async () => WriteResult(await item));
+}
+
+/// <summary>A generated list-only <c>Get-</c> cmdlet whose query parameters are the ones the API declares.</summary>
+public abstract class FosRestQueryListCmdlet : FosRestResourceCmdlet
+{
+    protected Task WriteListAsync(IAsyncEnumerable<JsonNode?> items) => WarnOnFailureAsync(() => WriteItemsAsync(items));
+}
+
 /// <summary>A generated <c>New-</c> or <c>Set-</c> cmdlet. A failure is a terminating error.</summary>
 public abstract class FosRestWriteCmdlet : FosRestResourceCmdlet
 {

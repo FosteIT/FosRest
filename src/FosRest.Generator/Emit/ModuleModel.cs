@@ -53,7 +53,7 @@ public sealed class ModuleModel
         }
 
         var engines = byNoun.Values.Select(c => c.Engine).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        var memberNames = new HashSet<string>(["Context", "Host", "EngineDefinitions", "RegisterEngines", "EngineConfig", "Request"], StringComparer.Ordinal);
+        var memberNames = new HashSet<string>(["Context", "Host", "EngineDefinitions", "RegisterEngines", "EngineConfigFor", "Request"], StringComparer.Ordinal);
         var resources = new List<ResourceModel>();
         foreach (var config in byNoun.Values)
         {
@@ -107,6 +107,14 @@ public sealed class ResourceModel
     public required IReadOnlyList<PropertyModel> SetProperties { get; init; }
     /// <summary>Every body property, for the body class.</summary>
     public required IReadOnlyList<PropertyModel> BodyProperties { get; init; }
+    /// <summary>Whether Get takes the spec's declared query parameters rather than OData's.</summary>
+    public bool SpecQuery => string.Equals(Config.QueryStyle, Model.QueryStyles.Spec, StringComparison.OrdinalIgnoreCase);
+    /// <summary>The list operation's query parameters, and the class holding them (null when there are none).</summary>
+    public required IReadOnlyList<QueryModel> ListQuery { get; init; }
+    public string? ListQueryClass => SpecQuery && ListQuery.Count > 0 ? Naming.Identifier(Config.Noun) + "ListQuery" : null;
+    /// <summary>The get-by-id operation's query parameters, and their class.</summary>
+    public required IReadOnlyList<QueryModel> GetQuery { get; init; }
+    public string? GetQueryClass => SpecQuery && GetQuery.Count > 0 ? Naming.Identifier(Config.Noun) + "GetQuery" : null;
 
     public bool IsListOnly => Config.IsListOnly;
     public bool CreatesWithPut => string.Equals(Config.CreateVerb, "Put", StringComparison.OrdinalIgnoreCase);
@@ -117,6 +125,30 @@ public sealed class ResourceModel
 
     private static readonly string[] VerbOrder = ["Get", "New", "Set", "Remove"];
     private static readonly HashSet<string> BodyReserved = ["AdditionalProperties", "IsSet", "ToJson", "EnsureSet", "ToString", "GetHashCode", "Equals", "GetType"];
+
+    /// <summary>
+    /// Query parameters as cmdlet parameters: one taken by a path parameter, a common parameter, -APIVersion or an earlier
+    /// query parameter is left out with a warning.
+    /// </summary>
+    private static List<QueryModel> QueryModels(ResourceConfig config, IEnumerable<QueryParameterConfig> parameters, IReadOnlyList<string> pathParams, string operation, List<string> warnings)
+    {
+        if (!string.Equals(config.QueryStyle, Model.QueryStyles.Spec, StringComparison.OrdinalIgnoreCase)) return [];
+        var taken = new HashSet<string>(pathParams, StringComparer.OrdinalIgnoreCase) { "APIVersion" };
+        var csNames = new HashSet<string>(StringComparer.Ordinal) { "AdditionalParameters", "IsSet", "ToPairs", "Apply", "ToString", "GetHashCode", "Equals", "GetType" };
+        var result = new List<QueryModel>();
+        foreach (var q in parameters)
+        {
+            if (Naming.CommonParameters.Contains(q.Param) || !taken.Add(q.Param))
+            {
+                warnings.Add($"Get-{config.Prefix}{config.Noun}: {operation} query parameter '{q.Name}' would be -{q.Param}, which is taken; left out.");
+                continue;
+            }
+            var cs = Naming.Identifier(q.Param);
+            while (!csNames.Add(cs)) cs += "Value";
+            result.Add(new QueryModel(q, cs));
+        }
+        return result;
+    }
 
     public static ResourceModel Create(ResourceConfig config, string operationsProperty, List<string> warnings)
     {
@@ -172,6 +204,8 @@ public sealed class ResourceModel
             ListParams = listParams,
             ItemParams = itemParams,
             BodyProperties = all,
+            ListQuery = QueryModels(config, config.ListQueryParameters, itemParams.Concat(listParams).ToList(), "list", warnings),
+            GetQuery = config.IsListOnly ? [] : QueryModels(config, config.GetQueryParameters, itemParams, "get", warnings),
             NewProperties = verbs.Contains("New") ? ForCmdlet(all, string.Equals(config.CreateVerb, "Put", StringComparison.OrdinalIgnoreCase) ? itemParams : listParams, "New") : [],
             SetProperties = verbs.Contains("Set") ? ForCmdlet(all.Where(p => !p.Config.ExcludeFromSet), itemParams, "Set") : [],
         };
@@ -179,6 +213,35 @@ public sealed class ResourceModel
 }
 
 /// <summary>A body property and its C# and PowerShell types.</summary>
+/// <summary>A declared query parameter and its C# and PowerShell types.</summary>
+public sealed record QueryModel(QueryParameterConfig Config, string CSharpName)
+{
+    /// <summary>The query class property's type.</summary>
+    public string ClientType => Config.Type switch
+    {
+        PropertyTypes.Bool => "bool?",
+        PropertyTypes.Int => "int?",
+        PropertyTypes.Long => "long?",
+        PropertyTypes.Decimal => "decimal?",
+        PropertyTypes.Array => "IReadOnlyList<string>?",
+        _ => "string?",
+    };
+
+    /// <summary>The cmdlet parameter's type: a boolean is a switch.</summary>
+    public string ParameterType => Config.Type switch
+    {
+        PropertyTypes.Bool => "SwitchParameter",
+        PropertyTypes.Int => "int",
+        PropertyTypes.Long => "long",
+        PropertyTypes.Decimal => "decimal",
+        PropertyTypes.Array => "string[]?",
+        _ => "string?",
+    };
+
+    /// <summary>The cmdlet property's value as the query class takes it.</summary>
+    public string ValueFrom(string property) => Config.Type == PropertyTypes.Bool ? $"{property}.IsPresent" : property;
+}
+
 public sealed record PropertyModel(PropertyConfig Config, string CSharpName)
 {
     public bool IsJson => Config.Type is PropertyTypes.Hashtable or PropertyTypes.Array;

@@ -152,10 +152,12 @@ public static class ProductDrafter
             {
                 ItemPath = c.ItemPath, ListPath = c.ListPath, Module = c.Module, Engine = product.Engine.Name, Area = c.Area, Noun = c.FinalNoun,
                 IdParam = c.IdParam, ApiVersion = c.ApiVersion, Convention = c.Source.Convention, ServerVariableParams = c.Source.ServerVariableParams,
+                ServerPathOnly = c.Source.ServerUrl == ServerUrlMode.PathOnly, QueryStyle = c.Source.QueryParameters, HiddenQueryParameters = c.Source.HiddenQueryParameters,
                 Prefix = product.Prefix,
             }, log);
         }
 
+        if (c.Source.Verbs is { } verbs) config.Verbs = config.Verbs.Where(v => verbs.Contains(v, StringComparer.OrdinalIgnoreCase)).ToList();
         foreach (var p in config.Properties.Where(p => c.Source.RequiredForNew.Contains(p.JsonName, StringComparer.OrdinalIgnoreCase)))
             p.RequiredForNew = true;
         return config;
@@ -199,7 +201,7 @@ public static class ProductDrafter
             return FromSwagger(document, path, source, engine, product.Name, product.Name, source.ApiVersion, result);
 
         var found = new List<Candidate>();
-        foreach (var p in OpenApiTopLevel.Discover(document).Where(p => p.HasItemPath && (!source.RequirePost || p.HasPost)))
+        foreach (var p in OpenApiTopLevel.Discover(document).Where(p => p.HasItemPath && (!source.RequirePost || p.HasPost) && PathFilter.Keep(source, $"{p.Path}/{{{p.ItemIdParam}}}", p.Path)))
         {
             try
             {
@@ -216,8 +218,9 @@ public static class ProductDrafter
     private static List<Candidate> FromSwagger(JsonObject document, string label, SourceDefinition source, string engine, string rawService, string service, string? apiVersion, DraftResult result)
     {
         var found = new List<Candidate>();
-        foreach (var c in SwaggerTopLevel.Discover(document, source.ScopeTokens))
+        foreach (var c in SwaggerTopLevel.Discover(document, source.ScopeTokens, source.ItemPathPatterns))
         {
+            if (!PathFilter.Keep(source, c.ItemPath, c.ListPath)) continue;
             try
             {
                 var tag = source.Module.Contains("{Tag}", StringComparison.Ordinal) ? Tag(document, c) : null;
@@ -239,9 +242,10 @@ public static class ProductDrafter
         var singular = Naming.PascalCase(Naming.Singular(resource));
         string Expand(string template) => template
             .Replace("{Engine}", engine).Replace("{Service}", service).Replace("{Tag}", tag ?? "Misc")
-            .Replace("{Singular}", singular).Replace("{Resource}", Naming.PascalCase(resource));
+            .Replace("{Parent}", ParentToken(listPath, singular)).Replace("{Singular}", singular).Replace("{Resource}", Naming.PascalCase(resource));
 
-        var noun = source.NounFromOperationId ? OperationIdNoun(document, engine, itemPath, listPath) ?? Expand(source.Noun) : Expand(source.Noun);
+        var noun = source.Nouns.TryGetValue(listPath, out var fixedNoun) || (itemPath is not null && source.Nouns.TryGetValue(itemPath, out fixedNoun)) ? fixedNoun
+            : source.NounFromOperationId ? OperationIdNoun(document, engine, itemPath, listPath) ?? Expand(source.Noun) : Expand(source.Noun);
         return new Candidate
         {
             Service = rawService,
@@ -257,6 +261,19 @@ public static class ProductDrafter
             CollisionNoun = source.CollisionNoun is null ? null : Expand(source.CollisionNoun),
             Area = Expand(source.Area),
         };
+    }
+
+    /// <summary>
+    /// <c>{Parent}</c>: the collection's parent segment, singular and PascalCase (<c>/incidents/call_types</c> gives
+    /// <c>Incident</c>), or nothing for a top-level collection or when the noun already starts with it
+    /// (<c>/changes/changeStatuses</c>).
+    /// </summary>
+    private static string ParentToken(string listPath, string singular)
+    {
+        var segments = listPath.Split('/', StringSplitOptions.RemoveEmptyEntries).Where(s => !s.StartsWith('{')).ToList();
+        if (segments.Count < 2) return "";
+        var parent = Naming.PascalCase(Naming.Singular(segments[^2]));
+        return singular.StartsWith(parent, StringComparison.OrdinalIgnoreCase) ? "" : parent;
     }
 
     /// <summary>The first tag of the item (or list) path's first operation that has one, PascalCase.</summary>

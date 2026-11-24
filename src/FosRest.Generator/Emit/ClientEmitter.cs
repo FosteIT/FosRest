@@ -29,7 +29,7 @@ internal static class ClientEmitter
         w.Doc("The engines this client registers: custom engine definitions only, built-in engines need none.");
         w.Line("public static IReadOnlyList<EngineConfig> EngineDefinitions { get; } =");
         w.Line("[");
-        foreach (var e in m.EngineDefinitions) w.Line($"    EngineConfig.FromJson(\"\"\"\n{e.ToJson()}\n\"\"\"),");
+        foreach (var e in m.EngineDefinitions) w.Line("    " + EngineInitializer(e) + ",");
         w.Line("];").Line();
 
         w.Doc("Registers this client's engines in a context - replacing a same-named registration, or leaving it.");
@@ -38,7 +38,7 @@ internal static class ClientEmitter
         w.Line("if (replace) context.Engines.Register(engine);").Line("else context.Engines.TryRegister(engine);");
         w.Close().Close().Line();
 
-        w.Line("internal EngineConfig EngineConfig(string engine) => Context.Engines.Get(engine);").Line();
+        w.Line("internal EngineConfig EngineConfigFor(string engine) => Context.Engines.Get(engine);").Line();
         w.Line("internal FosRestRequest Request(string engine, HttpMethod method, string resource, string? apiVersion, object? body = null) =>");
         w.Line("    new() { Engine = engine, Method = method, Resource = resource, ApiVersion = apiVersion, Body = body };");
 
@@ -76,18 +76,18 @@ internal static class ClientEmitter
         if (r.Verbs.Contains("Get"))
         {
             w.Line().Doc($"Lists {Naming.XmlDoc(c.Noun)} resources, following every page.");
-            w.Open($"public IAsyncEnumerable<JsonNode?> ListAsync({Args(r.ListParams)}ODataQuery? query = null, {Tail})");
+            w.Open($"public IAsyncEnumerable<JsonNode?> ListAsync({Args(r.ListParams)}{QueryArg(r, r.ListQueryClass)}{Tail})");
             Checks(r.ListParams);
-            w.Line($"var resource = ODataQuery.Apply(query, {Path(r.ListPath)}, _client.EngineConfig(Engine));");
+            w.Line($"var resource = {ApplyQuery(r, r.ListQueryClass, Path(r.ListPath))};");
             w.Line("return _client.Context.Client.StreamAsync(_client.Request(Engine, HttpMethod.Get, resource, apiVersion), _client.Host, cancellationToken);");
             w.Close();
 
             if (!r.IsListOnly)
             {
                 w.Line().Doc($"Gets one {Naming.XmlDoc(c.Noun)}.");
-                w.Open($"public Task<JsonNode?> GetAsync({Args(r.ItemParams)}ODataQuery? query = null, {Tail})");
+                w.Open($"public Task<JsonNode?> GetAsync({Args(r.ItemParams)}{QueryArg(r, r.GetQueryClass)}{Tail})");
                 Checks(r.ItemParams);
-                w.Line($"var resource = ODataQuery.Apply(query, {Path(r.ItemPath!)}, _client.EngineConfig(Engine));");
+                w.Line($"var resource = {ApplyQuery(r, r.GetQueryClass, Path(r.ItemPath!))};");
                 w.Line("return _client.Context.Client.SendAsync(_client.Request(Engine, HttpMethod.Get, resource, apiVersion), _client.Host, cancellationToken);");
                 w.Close();
             }
@@ -149,6 +149,69 @@ internal static class ClientEmitter
             }
             w.Close();
         }
+        QueryClass(w, r, r.ListQueryClass, r.ListQuery, $"The query parameters of listing {Naming.XmlDoc(c.Noun)} resources.");
+        QueryClass(w, r, r.GetQueryClass, r.GetQuery, $"The query parameters of getting one {Naming.XmlDoc(c.Noun)}.");
         return w.ToString();
+    }
+
+    /// <summary>
+    /// An engine definition as a C# object initializer with only its non-default settings - no JSON parsing at run
+    /// time, so a trimmed or AOT-compiled app keeps working.
+    /// </summary>
+    internal static string EngineInitializer(FosRest.Engine.EngineConfig engine)
+    {
+        var defaults = new FosRest.Engine.EngineConfig { Name = "", BaseUrl = "" };
+        var parts = new List<string>();
+        foreach (var p in typeof(FosRest.Engine.EngineConfig).GetProperties().Where(p => p.CanWrite && p.GetIndexParameters().Length == 0).OrderBy(p => p.MetadataToken))
+        {
+            var value = p.GetValue(engine);
+            var standard = p.GetValue(defaults);
+            var literal = value switch
+            {
+                null => null,
+                string s => Naming.Literal(s),
+                bool b => b ? "true" : "false",
+                int i => i.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                Enum en => $"global::{en.GetType().FullName}.{en}",
+                IEnumerable<string> list => "[" + string.Join(", ", list.Select(Naming.Literal)) + "]",
+                _ => throw new NotSupportedException($"EngineConfig.{p.Name} of type {p.PropertyType.Name} can't be emitted."),
+            };
+            var same = value is IEnumerable<string> a && standard is IEnumerable<string> b2 ? a.SequenceEqual(b2) : Equals(value, standard);
+            if (literal is not null && (p.Name is "Name" or "BaseUrl" || !same)) parts.Add($"{p.Name} = {literal}");
+        }
+        return "new global::FosRest.Engine.EngineConfig { " + string.Join(", ", parts) + " }";
+    }
+
+    /// <summary>The query argument of a list or get method: the generated query class, OData's, or none.</summary>
+    private static string QueryArg(ResourceModel r, string? queryClass) =>
+        !r.SpecQuery ? "ODataQuery? query = null, " : queryClass is null ? "" : $"{queryClass}? query = null, ";
+
+    private static string ApplyQuery(ResourceModel r, string? queryClass, string path) =>
+        !r.SpecQuery ? $"ODataQuery.Apply(query, {path}, _client.EngineConfigFor(Engine))"
+        : queryClass is null ? path
+        : $"FosRestQuery.Apply(query, {path})";
+
+    private static void QueryClass(CodeWriter w, ResourceModel r, string? queryClass, IReadOnlyList<QueryModel> parameters, string summary)
+    {
+        if (queryClass is null) return;
+        w.Line().Doc(summary + " Only the properties set are sent.");
+        w.Open($"public sealed partial class {queryClass} : FosRestQuery");
+        foreach (var q in parameters)
+        {
+            var name = Naming.Literal(q.Config.Name);
+            var getter = q.Config.Type switch
+            {
+                PropertyTypes.Bool => $"GetValue<bool?>({name})",
+                PropertyTypes.Int => $"GetValue<int?>({name})",
+                PropertyTypes.Long => $"GetValue<long?>({name})",
+                PropertyTypes.Decimal => $"GetValue<decimal?>({name})",
+                PropertyTypes.Array => $"GetValue<IReadOnlyList<string>>({name})",
+                _ => $"GetValue<string>({name})",
+            };
+            var explode = q.Config.Type == PropertyTypes.Array && q.Config.Explode ? ", explode: true" : "";
+            w.Doc($"<c>{Naming.XmlDoc(q.Config.Name)}</c>{(q.Config.Description is { } d ? ": " + Naming.XmlDoc(d) : "")}");
+            w.Line($"public {q.ClientType} {q.CSharpName} {{ get => {getter}; set => SetValue({name}, value{explode}); }}");
+        }
+        w.Close();
     }
 }

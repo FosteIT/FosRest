@@ -32,6 +32,15 @@ public sealed class ResourceConfig
     /// <summary><c>Patch</c> or <c>Put</c>.</summary>
     public string? UpdateVerb { get; set; }
     public List<PropertyConfig> Properties { get; set; } = [];
+    /// <summary>
+    /// <c>OData</c>: Get cmdlets take -Select/-Expand/-Filter/-PageSize/-OrderBy (Graph, Azure, and configs from the PowerShell
+    /// generator). <c>Spec</c>: they take the query parameters the spec declares (<see cref="ListQueryParameters"/>, <see cref="GetQueryParameters"/>).
+    /// </summary>
+    public string QueryStyle { get; set; } = QueryStyles.OData;
+    /// <summary>The list operation's query parameters (<see cref="QueryStyles.Spec"/> only).</summary>
+    public List<QueryParameterConfig> ListQueryParameters { get; set; } = [];
+    /// <summary>The get-by-id operation's query parameters (<see cref="QueryStyles.Spec"/> only).</summary>
+    public List<QueryParameterConfig> GetQueryParameters { get; set; } = [];
     /// <summary>The cmdlet prefix, e.g. <c>Fos</c>.</summary>
     public string Prefix { get; set; } = "Fos";
 
@@ -83,6 +92,28 @@ public sealed class PropertyConfig
     [JsonPropertyName("_description")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Description { get; set; }
+}
+
+/// <summary>A query parameter a spec declares, and the cmdlet parameter it becomes.</summary>
+public sealed class QueryParameterConfig
+{
+    /// <summary>The name on the URL, e.g. <c>pageSize</c>.</summary>
+    public required string Name { get; set; }
+    /// <summary>The cmdlet parameter, e.g. <c>PageSize</c>.</summary>
+    public required string Param { get; set; }
+    /// <summary>string, bool, int, long, decimal or array (of strings).</summary>
+    public string Type { get; set; } = PropertyTypes.String;
+    /// <summary>For an array: one parameter per item, rather than a comma-joined value.</summary>
+    public bool Explode { get; set; }
+    [JsonPropertyName("_description")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Description { get; set; }
+}
+
+public static class QueryStyles
+{
+    public const string OData = "OData";
+    public const string Spec = "Spec";
 }
 
 /// <summary>The property types a config may name.</summary>

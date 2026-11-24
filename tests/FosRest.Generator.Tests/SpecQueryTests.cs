@@ -1,0 +1,158 @@
+using System.Text.Json.Nodes;
+using FosRest.Engine;
+using FosRest.Generator.Drafting;
+using FosRest.Generator.Emit;
+using FosRest.Generator.Model;
+using FosRest.Generator.Products;
+using FosRest.Generator.Specs;
+
+namespace FosRest.Generator.Tests;
+
+/// <summary>What TOPdesk-shaped specs need: item paths under /id/, server paths, declared query parameters.</summary>
+public class SpecQueryTests
+{
+    private const string Spec = """
+        openapi: 3.0.1
+        servers:
+          - url: https://{topdesk_host}/tas/api
+            variables:
+              topdesk_host: { default: customer.topdesk.net }
+        paths:
+          /incidents:
+            get:
+              parameters:
+                - { name: pageStart, in: query, schema: { type: integer } }
+                - { name: pageSize, in: query, schema: { type: integer } }
+                - { name: query, in: query, schema: { type: string } }
+                - { name: all, in: query, schema: { type: boolean } }
+                - { name: fields, in: query, explode: false, schema: { type: array, items: { type: string } } }
+                - { name: tags, in: query, schema: { type: array, items: { type: string } } }
+                - { name: verbose, in: query, schema: { type: boolean } }
+                - $ref: '#/components/parameters/Sort'
+          /incidents/id/{id}:
+            get:
+              parameters:
+                - { name: id, in: path, required: true, schema: { type: string } }
+          /incidents/number/{number}:
+            get: {}
+          /incidents/statuses:
+            get: {}
+          /login/operator:
+            get: {}
+        components:
+          parameters:
+            Sort: { name: sort, in: query, schema: { type: string } }
+        """;
+
+    private static JsonObject Doc => (JsonObject)SpecLoader.ParseYaml(Spec)!;
+
+    [Fact]
+    public void Item_path_patterns_find_the_collection_further_up()
+    {
+        var plain = SwaggerTopLevel.Discover(Doc, []);
+        Assert.DoesNotContain(plain, c => c.ItemPath is not null);
+
+        var found = SwaggerTopLevel.Discover(Doc, [], ["{list}/id/{id}", "{list}/number/{id}"]);
+        var incident = Assert.Single(found, c => c.ListPath == "/incidents");
+        Assert.Equal("/incidents/id/{id}", incident.ItemPath); // the first of two item paths for one collection
+        Assert.Contains(found, c => c.ListPath == "/incidents/statuses" && c.ItemPath is null);
+    }
+
+    [Fact]
+    public void Drafts_declared_query_parameters_and_keeps_only_the_server_path()
+    {
+        var log = new CollectingDraftLog();
+        var config = SwaggerTopLevel.Draft(Doc, new SwaggerTopLevel.DraftRequest
+        {
+            ItemPath = "/incidents/id/{id}", ListPath = "/incidents", IdParam = "id", Module = "Fos.TOPdesk", Engine = "TOPdesk", Area = "API", Noun = "TOPdeskIncident",
+            Convention = CrudConvention.Rest, ServerPathOnly = true, QueryStyle = QueryStyles.Spec, HiddenQueryParameters = ["pageStart"],
+        }, log);
+
+        Assert.Equal("/tas/api/incidents/id/{Id}", config.ResourcePathTemplate);
+        Assert.Equal("/tas/api/incidents", config.ListPathTemplate);
+        Assert.Equal(QueryStyles.Spec, config.QueryStyle);
+        // pageStart hidden; -Verbose is a common parameter; sort comes through its $ref.
+        Assert.Equal(["pageSize:int", "query:string", "all:bool", "fields:array", "tags:array", "sort:string"],
+            config.ListQueryParameters.Select(q => $"{q.Name}:{q.Type}"));
+        Assert.False(config.ListQueryParameters.Single(q => q.Name == "fields").Explode);
+        Assert.True(config.ListQueryParameters.Single(q => q.Name == "tags").Explode);
+        Assert.Contains(log.Warnings, w => w.Contains("'verbose'"));
+    }
+
+    [Theory]
+    [InlineData("https://{host}/tas/api", "/tas/api")]
+    [InlineData("https://demo.topdesk.net/tas/api/", "/tas/api")]
+    [InlineData("https://api.example.com", "")]
+    [InlineData("/tas/api", "/tas/api")]
+    public void Path_only_server_urls(string url, string expected) => Assert.Equal(expected, SwaggerTopLevel.PathOnly(url));
+
+    [Theory]
+    [InlineData("**/lookup", "/incidents/callers/lookup", true)]
+    [InlineData("**/lookup", "/incidents/lookups", false)]
+    [InlineData("/incidents/*", "/incidents/statuses", true)]
+    [InlineData("/incidents/*", "/incidents/slas/services", false)]
+    [InlineData("/incidents/**", "/incidents/slas/services", true)]
+    public void Path_globs(string glob, string path, bool expected) => Assert.Equal(expected, PathFilter.Matches(glob, path));
+
+    [Fact]
+    public async Task A_product_source_filters_paths_and_verbs_and_names_with_parent_and_overrides()
+    {
+        var dir = Directory.CreateTempSubdirectory("fosrest-test-").FullName;
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(dir, "spec.yaml"), Spec);
+            var product = new ProductDefinition
+            {
+                Name = "TOPdesk",
+                Engine = new EngineReference("TOPdesk", new EngineConfig { Name = "TOPdesk", BaseUrl = "https://{topdesk_host}" }),
+                Sources =
+                [
+                    new SourceDefinition
+                    {
+                        Kind = SourceKind.SwaggerTopLevel, Spec = "spec.yaml", Convention = CrudConvention.Rest, ScopeTokens = [], ItemPathPatterns = ["{list}/id/{id}"],
+                        ServerUrl = ServerUrlMode.PathOnly, Verbs = ["Get"], Exclude = ["/login/**"], Module = "Fos.TOPdesk", Noun = "TOPdesk{Parent}{Singular}",
+                        Nouns = new() { ["/incidents/statuses"] = "TOPdeskIncidentStatus" },
+                    },
+                ],
+            };
+            var result = await ProductDrafter.DraftAsync(product, new DraftOptions { ProductDirectory = dir, Log = new CollectingDraftLog() });
+            var configs = result.Modules["Fos.TOPdesk"];
+            Assert.Equal(["TOPdeskIncident", "TOPdeskIncidentStatus"], configs.Select(c => c.Noun));
+            Assert.All(configs, c => Assert.Equal(["Get"], c.Verbs));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public void Engine_definitions_are_emitted_as_initializers()
+    {
+        var code = ClientEmitter.EngineInitializer(new EngineConfig
+        {
+            Name = "TOPdesk", BaseUrl = "https://{topdesk_host}", AuthScheme = AuthScheme.Basic, ItemsPaths = ["results"], NextLinkHeaderName = "X-Next-Page-Url",
+        });
+        Assert.Equal("new global::FosRest.Engine.EngineConfig { Name = \"TOPdesk\", BaseUrl = \"https://{topdesk_host}\", NextLinkHeaderName = \"X-Next-Page-Url\", " +
+                     "ItemsPaths = [\"results\"], AuthScheme = global::FosRest.Engine.AuthScheme.Basic }", code);
+    }
+
+    private sealed class Query : FosRestQuery
+    {
+        public int? PageSize { get => GetValue<int?>("pageSize"); set => SetValue("pageSize", value); }
+        public string? Filter { get => GetValue<string>("query"); set => SetValue("query", value); }
+        public bool? All { get => GetValue<bool?>("all"); set => SetValue("all", value); }
+        public IReadOnlyList<string>? Fields { get => GetValue<IReadOnlyList<string>>("fields"); set => SetValue("fields", value); }
+        public IReadOnlyList<string>? Tags { get => GetValue<IReadOnlyList<string>>("tags"); set => SetValue("tags", value, explode: true); }
+    }
+
+    [Fact]
+    public void Queries_send_only_what_was_set_escaped_in_order()
+    {
+        var q = new Query { Filter = "status==firstLine;name=='a b'", PageSize = 50, All = true, Fields = ["id", "number"], Tags = ["x", "y"] };
+        q.AdditionalParameters["dateFormat"] = "iso8601";
+        Assert.Equal("/incidents?query=status%3D%3DfirstLine%3Bname%3D%3D%27a%20b%27&pageSize=50&all=true&fields=id%2Cnumber&tags=x&tags=y&dateFormat=iso8601",
+            q.Apply("/incidents"));
+        Assert.Equal(50, q.PageSize);
+        q.PageSize = null;
+        Assert.DoesNotContain("pageSize", q.Apply("/incidents"));
+        Assert.Equal("/x", FosRestQuery.Apply(null, "/x"));
+    }
+}

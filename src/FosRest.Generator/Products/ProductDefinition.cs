@@ -53,7 +53,8 @@ public sealed class ProductDefinition
 /// <remarks>
 /// Name templates take <c>{Engine}</c>, <c>{Service}</c> (an Azure service, PascalCase), <c>{Tag}</c> (the operation's
 /// first tag, PascalCase), <c>{Singular}</c> (the collection's last segment, singular, PascalCase) and
-/// <c>{Resource}</c> (the same, not singularized).
+/// <c>{Resource}</c> (the same, not singularized) and <c>{Parent}</c> (the parent segment, singular, PascalCase; empty at the top
+/// level or when the noun already starts with it).
 /// </remarks>
 public sealed class SourceDefinition
 {
@@ -73,6 +74,20 @@ public sealed class SourceDefinition
     public List<string> ServerVariableParams { get; init; } = [];
     /// <summary>For <see cref="SourceKind.OpenApiTopLevel"/>: only collections with a POST.</summary>
     public bool RequirePost { get; init; }
+    /// <summary>How an item path relates to its collection, besides <c>{list}/{id}</c>: e.g. <c>{list}/id/{id}</c>.</summary>
+    public List<string> ItemPathPatterns { get; init; } = [];
+    /// <summary><c>Full</c> (default): paths start with the spec's whole server URL. <c>PathOnly</c>: only its path; the host comes from the engine or the session.</summary>
+    public ServerUrlMode ServerUrl { get; init; } = ServerUrlMode.Full;
+    /// <summary><c>Spec</c> (default): Get cmdlets take the query parameters the spec declares. <c>OData</c>: -Select/-Expand/-Filter/-PageSize/-OrderBy.</summary>
+    public string QueryParameters { get; init; } = Model.QueryStyles.Spec;
+    /// <summary>Declared query parameters to leave out, e.g. a paging offset the engine sets itself.</summary>
+    public List<string> HiddenQueryParameters { get; init; } = [];
+    /// <summary>Only resources whose list or item path matches one of these globs (<c>*</c> one segment, <c>**</c> any). Empty: all.</summary>
+    public List<string> Include { get; init; } = [];
+    /// <summary>Leave out resources whose list or item path matches one of these globs.</summary>
+    public List<string> Exclude { get; init; } = [];
+    /// <summary>Only these verbs (e.g. <c>["Get"]</c> for a read-only module). Null: whatever the spec supports.</summary>
+    public List<string>? Verbs { get; init; }
     /// <summary>Which candidate a module keeps when several spec files produce the same noun.</summary>
     public DuplicateNounRule DuplicateNouns { get; init; } = DuplicateNounRule.LatestApiVersion;
 
@@ -85,8 +100,16 @@ public sealed class SourceDefinition
     /// <summary>Derive nouns from operationIds (<c>getOrganizationNetwork</c> → <c>{Engine}OrganizationNetwork</c>) instead of <see cref="Noun"/>.</summary>
     public bool NounFromOperationId { get; init; }
     public string Area { get; init; } = "API/{Singular}";
+    /// <summary>Nouns by list (or item) path as the spec writes it, overriding the template: <c>{ "/incidents/statuses": "TOPdeskIncidentStatus" }</c>.</summary>
+    public Dictionary<string, string> Nouns { get; init; } = new(StringComparer.Ordinal);
     /// <summary>Body properties (JSON names) mandatory on New.</summary>
     public List<string> RequiredForNew { get; init; } = [];
+}
+
+public enum ServerUrlMode
+{
+    Full,
+    PathOnly,
 }
 
 public enum DuplicateNounRule
