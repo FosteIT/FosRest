@@ -67,6 +67,54 @@ public class FosRestClientTests
     }
 
     [Fact]
+    public async Task Follows_a_bare_url_next_page_header_over_partial_content()
+    {
+        // TOPdesk incidents: a bare array, 206 while there is more, the next page's URL alone in X-Next-Page-Url.
+        var (http, ctx) = await Connected(Engine(e => e with { ItemsPaths = ["results"], NextLinkHeaderName = "X-Next-Page-Url" }), r =>
+        {
+            if (r.Url.Contains("pageStart=2")) return FakeHttp.Json("""[{"id":3}]""");
+            var partial = FakeHttp.Json("""[{"id":1},{"id":2}]""", HttpStatusCode.PartialContent);
+            partial.Headers.TryAddWithoutValidation("X-Next-Page-Url", "/tas/api/incidents?pageStart=2&pageSize=2");
+            return partial;
+        });
+
+        var items = await ctx.Client.ListAsync(Get("/tas/api/incidents?pageSize=2"));
+
+        Assert.Equal([1, 2, 3], items.Select(i => (int)i!["id"]!));
+        Assert.Equal("https://api.test/tas/api/incidents?pageStart=2&pageSize=2", http.Requests[1].Url);
+    }
+
+    [Fact]
+    public async Task Relative_body_next_link_resolves_against_the_current_page()
+    {
+        // TOPdesk changes: { results, next } with a host-relative next link.
+        var (http, ctx) = await Connected(Engine(e => e with { ItemsPaths = ["results"], NextLinkPath = ["next"] }), r => r.Url.Contains("cursor")
+            ? FakeHttp.Json("""{"results":[{"id":2}]}""")
+            : FakeHttp.Json("""{"results":[{"id":1}],"next":"/tas/api/operatorChanges?cursor=abc"}""", HttpStatusCode.PartialContent));
+
+        Assert.Equal(2, (await ctx.Client.ListAsync(Get("tas/api/operatorChanges"))).Count);
+        Assert.Equal("https://api.test/tas/api/operatorChanges?cursor=abc", http.Requests[1].Url);
+    }
+
+    [Fact]
+    public async Task Session_base_url_replaces_the_engines()
+    {
+        var http = new FakeHttp(_ => FakeHttp.Json("[]"));
+        var ctx = FakeHttp.Context(http);
+        ctx.Engines.Register(new EngineConfig { Name = "Tenant", BaseUrl = "https://{host}", AuthScheme = AuthScheme.Basic, AuthHeaderValueTemplate = "Basic {0}" });
+
+        var noHost = await Assert.ThrowsAsync<FosRestException>(() => ctx.Client.SendAsync(new FosRestRequest { Engine = "Tenant", Resource = "x", AccessToken = "t" }));
+        Assert.Contains("connect with a base URL", noHost.Message);
+
+        var session = await ctx.Sessions.ConnectAsync("Tenant", new ConnectOptions { Username = "u", Password = "p", BaseUrl = "https://acme.topdesk.net/" });
+        await ctx.Client.SendAsync(new FosRestRequest { Engine = "Tenant", Resource = "/tas/api/incidents" });
+
+        Assert.Equal("https://acme.topdesk.net", session.BaseUrl);
+        Assert.Equal("https://acme.topdesk.net/tas/api/incidents", http.Requests[0].Url);
+        await Assert.ThrowsAsync<ArgumentException>(() => ctx.Sessions.ConnectAsync("Tenant", new ConnectOptions { Username = "u", Password = "p", BaseUrl = "acme.topdesk.net" }));
+    }
+
+    [Fact]
     public async Task Computed_paging_stops_at_total_count()
     {
         var (http, ctx) = await Connected(Engine(e => e with { ItemsPaths = ["result"], PageParamName = "page", TotalCountPath = ["result_info", "total_count"] }), r =>

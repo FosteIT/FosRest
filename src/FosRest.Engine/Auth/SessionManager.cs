@@ -33,7 +33,7 @@ public sealed class SessionManager
             scheme = AuthScheme.OAuth2DeviceCode;
         }
 
-        var session = new Session { Engine = config.Name, AuthScheme = scheme };
+        var session = new Session { Engine = config.Name, AuthScheme = scheme, BaseUrl = NormalizeBaseUrl(options.BaseUrl) };
         var http = _context.GetHttpClient(config.SkipCertificateCheck);
 
         switch (scheme)
@@ -105,10 +105,10 @@ public sealed class SessionManager
     }
 
     /// <summary>Stores a credential obtained some other way, e.g. by a hand-written login cmdlet.</summary>
-    public SessionInfo SetSession(string engine, string accessToken, DateTimeOffset? expiresOn = null)
+    public SessionInfo SetSession(string engine, string accessToken, DateTimeOffset? expiresOn = null, string? baseUrl = null)
     {
         var config = _context.Engines.Get(engine);
-        var session = new Session { Engine = config.Name, AuthScheme = AuthScheme.None, AccessToken = accessToken, ExpiresOn = expiresOn };
+        var session = new Session { Engine = config.Name, AuthScheme = AuthScheme.None, AccessToken = accessToken, ExpiresOn = expiresOn, BaseUrl = NormalizeBaseUrl(baseUrl) };
         _sessions[config.Name] = session;
         return session.ToInfo();
     }
@@ -131,6 +131,17 @@ public sealed class SessionManager
     }
 
     public bool IsConnected(string engine) => _sessions.ContainsKey(engine);
+
+    /// <summary>The base URL the engine's session was connected with, or null to use the engine's own.</summary>
+    public string? GetBaseUrl(string engine) => _sessions.TryGetValue(engine, out var s) ? s.BaseUrl : null;
+
+    private static string? NormalizeBaseUrl(string? baseUrl)
+    {
+        if (string.IsNullOrWhiteSpace(baseUrl)) return null;
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
+            throw new ArgumentException($"Base URL '{baseUrl}' is not an absolute http(s) URL.");
+        return baseUrl.TrimEnd('/');
+    }
 
     public SessionInfo? Get(string engine) => _sessions.TryGetValue(engine, out var s) ? s.ToInfo() : null;
 
@@ -287,9 +298,10 @@ public sealed class SessionManager
         public string? ClientSecret { get; set; }
         public string? Scope { get; set; }
         public string? AuthPluginName { get; set; }
+        public string? BaseUrl { get; init; }
         public object? PluginState { get; set; }
         public SemaphoreSlim Lock { get; } = new(1, 1);
 
-        public SessionInfo ToInfo() => new(Engine, AuthScheme, ExpiresOn, !string.IsNullOrEmpty(RefreshToken), AuthPluginName);
+        public SessionInfo ToInfo() => new(Engine, AuthScheme, ExpiresOn, !string.IsNullOrEmpty(RefreshToken), AuthPluginName, BaseUrl);
     }
 }

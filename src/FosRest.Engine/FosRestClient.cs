@@ -70,14 +70,15 @@ public sealed class FosRestClient
 
             var nextLink = JsonPaths.ToScalarString(JsonPaths.Get(body, config.NextLinkPath));
             if (string.IsNullOrEmpty(nextLink) && config.NextLinkHeaderName is not null)
-                nextLink = UriTools.GetLinkHeaderNext(response.NextLinkHeader);
+                nextLink = UriTools.GetLinkHeaderNext(response.NextLinkHeader) ?? BareUrl(response.NextLinkHeader);
 
             if (!string.IsNullOrEmpty(nextLink))
             {
                 foreach (var item in Items(body, config, allowSingle: false)) yield return item;
-                uri = config.NextLinkIsRelative && !IsAbsolute(nextLink)
-                    ? config.BaseUrl.TrimEnd('/') + "/" + nextLink.TrimStart('/')
-                    : nextLink;
+                uri = IsAbsolute(nextLink) ? nextLink
+                    : config.NextLinkIsRelative ? config.BaseUrl.TrimEnd('/') + "/" + nextLink.TrimStart('/')
+                    // Anything else relative is relative to the page it came from, as a browser would read it.
+                    : new Uri(new Uri(uri), nextLink).ToString();
                 call.Host.WriteVerbose($"NextLink: {uri}");
                 continue;
             }
@@ -161,6 +162,10 @@ public sealed class FosRestClient
             throw new ArgumentException($"Invalid API version '{apiVersion}' for engine '{config.Name}'. Valid values: {string.Join(", ", config.ApiVersionValidateSet)}");
 
         var token = request.AccessToken ?? await _context.Sessions.GetAccessTokenAsync(config.Name, host, ct).ConfigureAwait(false);
+        if (_context.Sessions.GetBaseUrl(config.Name) is { } sessionBaseUrl) config = config with { BaseUrl = sessionBaseUrl };
+        if (config.BaseUrl.Contains('{') && !IsAbsolute(request.Resource))
+            throw new FosRestException(
+                $"Engine '{config.Name}' has no host of its own ('{config.BaseUrl}'): connect with a base URL, e.g. https://yourcompany.example.com.");
         var uri = BuildRequestUri(config, request.Resource, apiVersion);
         host.WriteVerbose($"[{config.Name}] {request.Method.Method} {uri}");
 
@@ -331,6 +336,14 @@ public sealed class FosRestClient
         { Date: { } date } => date - _context.Time.GetUtcNow() is var wait && wait > TimeSpan.Zero ? wait : TimeSpan.Zero,
         _ => null,
     };
+
+    /// <summary>A next-page header that is just a URL (TOPdesk's <c>X-Next-Page-Url</c>), not an RFC 5988 Link value.</summary>
+    private static string? BareUrl(string? header)
+    {
+        var value = header?.Trim();
+        if (string.IsNullOrEmpty(value) || value.StartsWith('<')) return null;
+        return IsAbsolute(value) || value.StartsWith('/') || value.StartsWith('?') ? value : null;
+    }
 
     private static bool IsAbsolute(string url) =>
         url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || url.StartsWith("https://", StringComparison.OrdinalIgnoreCase);

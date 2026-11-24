@@ -82,7 +82,10 @@ public sealed record EngineConfig
     public IReadOnlyList<string> NextLinkPath { get; init; } = [];
     /// <summary>The next-page URL is host-relative and needs <see cref="BaseUrl"/> in front of it.</summary>
     public bool NextLinkIsRelative { get; init; }
-    /// <summary>A response header carrying an RFC 5988 <c>Link</c> value with <c>rel="next"</c> (Meraki). Used when the body has no next link.</summary>
+    /// <summary>
+    /// A response header with the next page: an RFC 5988 <c>Link</c> value with <c>rel="next"</c> (Meraki), or just the URL
+    /// (TOPdesk's <c>X-Next-Page-Url</c>). Used when the body has no next link.
+    /// </summary>
     public string? NextLinkHeaderName { get; init; }
     /// <summary>Candidate property names, tried in order, holding a list response's items. Empty: list responses are bare arrays.</summary>
     public IReadOnlyList<string> ItemsPaths { get; init; } = ["value"];
