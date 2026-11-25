@@ -71,11 +71,19 @@ internal static class ClientEmitter
         {
             foreach (var p in pathParams) w.Line($"ArgumentException.ThrowIfNullOrEmpty({Naming.CamelIdentifier(p)});");
         }
+        // The spec's own words for an operation, cleaned up as in the cmdlet help.
+        static void SpecRemarks(CodeWriter w, ResourceConfig c, string key)
+        {
+            if (c.Docs?.GetValueOrDefault(key) is not { } text || Markdown.Paragraphs(text).ToList() is not { Count: > 0 } paragraphs) return;
+            w.Line("/// <remarks>");
+            foreach (var paragraph in paragraphs) w.Line($"/// <para>{Naming.XmlDoc(paragraph)}</para>");
+            w.Line("/// </remarks>");
+        }
         const string Tail = "string? apiVersion = DefaultApiVersion, CancellationToken cancellationToken = default";
 
         if (r.Verbs.Contains("Get"))
         {
-            w.Line().Doc($"Lists {Naming.XmlDoc(c.Noun)} resources, following every page.");
+            w.Line().Doc($"Lists {Naming.XmlDoc(c.Noun)} resources, following every page."); SpecRemarks(w, c, "List");
             w.Open($"public IAsyncEnumerable<JsonNode?> ListAsync({Args(r.ListParams)}{QueryArg(r, r.ListQueryClass)}{Tail})");
             Checks(r.ListParams);
             w.Line($"var resource = {ApplyQuery(r, r.ListQueryClass, Path(r.ListPath))};");
@@ -85,7 +93,7 @@ internal static class ClientEmitter
 
             if (!r.IsListOnly)
             {
-                w.Line().Doc($"Gets one {Naming.XmlDoc(c.Noun)}.");
+                w.Line().Doc($"Gets one {Naming.XmlDoc(c.Noun)}."); SpecRemarks(w, c, "Get");
                 w.Open($"public Task<JsonNode?> GetAsync({Args(r.ItemParams)}{QueryArg(r, r.GetQueryClass)}{Tail})");
                 Checks(r.ItemParams);
                 w.Line($"var resource = {ApplyQuery(r, r.GetQueryClass, Path(r.ItemPath!))};");
@@ -97,7 +105,7 @@ internal static class ClientEmitter
         if (r.Verbs.Contains("New"))
         {
             var required = c.Properties.Where(p => p.RequiredForNew).Select(p => Naming.Literal(p.JsonName)).ToList();
-            w.Line().Doc($"Creates a {Naming.XmlDoc(c.Noun)} ({(r.CreatesWithPut ? "PUT to its item path" : "POST to the collection")}).");
+            w.Line().Doc($"Creates a {Naming.XmlDoc(c.Noun)} ({(r.CreatesWithPut ? "PUT to its item path" : "POST to the collection")})."); SpecRemarks(w, c, "New");
             w.Open($"public Task<JsonNode?> CreateAsync({Args(r.CreateParams)}{r.BodyClass} body, {Tail})");
             Checks(r.CreateParams);
             w.Line("ArgumentNullException.ThrowIfNull(body);");
@@ -109,7 +117,7 @@ internal static class ClientEmitter
 
         if (r.Verbs.Contains("Set"))
         {
-            w.Line().Doc($"Updates a {Naming.XmlDoc(c.Noun)} ({r.UpdateMethod.ToUpperInvariant()}); only the body's set fields are sent.");
+            w.Line().Doc($"Updates a {Naming.XmlDoc(c.Noun)} ({r.UpdateMethod.ToUpperInvariant()}); only the body's set fields are sent."); SpecRemarks(w, c, "Set");
             w.Open($"public Task<JsonNode?> UpdateAsync({Args(r.ItemParams)}{r.BodyClass} body, {Tail})");
             Checks(r.ItemParams);
             w.Line("ArgumentNullException.ThrowIfNull(body);");
@@ -120,7 +128,7 @@ internal static class ClientEmitter
 
         if (r.Verbs.Contains("Remove"))
         {
-            w.Line().Doc($"Deletes a {Naming.XmlDoc(c.Noun)}.");
+            w.Line().Doc($"Deletes a {Naming.XmlDoc(c.Noun)}."); SpecRemarks(w, c, "Remove");
             w.Open($"public Task DeleteAsync({Args(r.ItemParams)}{Tail})");
             Checks(r.ItemParams);
             w.Line($"return _client.Context.Client.SendAsync(_client.Request(Engine, HttpMethod.Delete, {Path(r.ItemPath!)}, apiVersion), _client.Host, cancellationToken);");
@@ -145,7 +153,7 @@ internal static class ClientEmitter
                     _ => $"GetString({name})",
                 };
                 var setter = p.IsJson ? $"SetNode({name}, value)" : $"SetValue({name}, value)";
-                w.Doc($"<c>{Naming.XmlDoc(p.Config.JsonName)}</c>{(p.Config.Description is { } d ? ": " + Naming.XmlDoc(d) : "")}");
+                w.Doc($"<c>{Naming.XmlDoc(p.Config.JsonName)}</c>{(p.Config.Description is { } d ? ": " + Naming.XmlDoc(Markdown.OneLine(d)) : "")}");
                 w.Line($"public {p.BodyType} {p.CSharpName} {{ get => {getter}; set => {setter}; }}");
             }
             w.Close();
@@ -210,7 +218,7 @@ internal static class ClientEmitter
                 _ => $"GetValue<string>({name})",
             };
             var explode = q.Config.Type == PropertyTypes.Array && q.Config.Explode ? ", explode: true" : "";
-            w.Doc($"<c>{Naming.XmlDoc(q.Config.Name)}</c>{(q.Config.Description is { } d ? ": " + Naming.XmlDoc(d) : "")}");
+            w.Doc($"<c>{Naming.XmlDoc(q.Config.Name)}</c>{(q.Config.Description is { } d ? ": " + Naming.XmlDoc(Markdown.OneLine(d)) : "")}");
             w.Line($"public {q.ClientType} {q.CSharpName} {{ get => {getter}; set => SetValue({name}, value{explode}); }}");
         }
         w.Close();

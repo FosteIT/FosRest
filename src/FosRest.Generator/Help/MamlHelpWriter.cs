@@ -100,7 +100,7 @@ public static partial class MamlHelpWriter
                     new XElement(Dev + "code", e.Code),
                     new XElement(Dev + "remarks", Paragraphs([e.Remarks]))))),
             new XElement(Command + "relatedLinks", typeDoc.Links.Select(l =>
-                new XElement(Maml + "navigationLink", new XElement(Maml + "linkText", "Online documentation"), new XElement(Maml + "uri", l)))));
+                new XElement(Maml + "navigationLink", new XElement(Maml + "linkText", "Online documentation:"), new XElement(Maml + "uri", l)))));
     }
 
     private static XElement ParameterElement(ParameterDoc p, Usage usage, bool inSyntax)

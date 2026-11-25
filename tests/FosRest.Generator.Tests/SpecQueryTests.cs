@@ -146,7 +146,10 @@ public class SpecQueryTests
                 openapi: 3.0.0
                 paths:
                   /persons: { get: {} }
-                  /persons/id/{id}: { get: {} }
+                  /persons/id/{id}:
+                    get:
+                      summary: Returns a person.
+                      description: Returns a person by id. Needs read permission.
                 """);
             await File.WriteAllTextAsync(Path.Combine(dir, "specs", "general.yaml"), """
                 openapi: 3.0.0
@@ -165,6 +168,7 @@ public class SpecQueryTests
                     {
                         Kind = SourceKind.SwaggerTopLevel, Spec = "specs/*", Convention = CrudConvention.Rest, ScopeTokens = [], ItemPathPatterns = ["{list}/id/{id}"],
                         Module = "Fos.TOPdesk", Noun = "TOPdesk{Parent}{Singular}", CollisionNoun = "TOPdesk{Service}{Parent}{Singular}",
+                        DocsUrl = "https://developers.topdesk.com/explorer/?page={Service}",
                     },
                 ],
             };
@@ -172,6 +176,11 @@ public class SpecQueryTests
             Assert.Empty(result.DiscoveryFailures);
             Assert.Equal(["TOPdeskGeneralPerson", "TOPdeskReportingRole", "TOPdeskServiceWindowLookup", "TOPdeskSupportingFilesPerson"],
                 result.Modules["Fos.TOPdesk"].Select(c => c.Noun).Order());
+
+            // The online docs are the spec file's page; a summary the description starts with is said once.
+            var person = result.Modules["Fos.TOPdesk"].Single(c => c.Noun == "TOPdeskSupportingFilesPerson");
+            Assert.Equal("https://developers.topdesk.com/explorer/?page=supporting-files", person.DocsUrl);
+            Assert.Equal("Returns a person by id. Needs read permission.", person.Docs!["Get"]);
         }
         finally { Directory.Delete(dir, recursive: true); }
     }

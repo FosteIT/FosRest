@@ -84,4 +84,53 @@ public class HelpTests
             ["Returns a list of incidents.", "Permission / Remarks:", "Operator: With read permission", "Person: No access", "See Tutorial (https://example.com/t) and query."],
             plain.Split("\n").Select(l => l.Trim()).Where(l => l.Length > 0));
     }
+
+    [Fact]
+    public void Html_becomes_paragraphs_and_only_short_code_samples_stay()
+    {
+        var paragraphs = Markdown.Paragraphs("""
+            Get a list of changes. Use the <b>fields</b> parameter.<br>
+            <pre>/tas/api/operatorChanges?fields=id&amp;query=phase==rfc</pre>
+            ```json
+            {
+              "id": "1"
+            }
+            ```
+            <ul><li>One</li><li>Two, see <a href="https://example.com/x">the docs</a></li></ul>
+            """).ToList();
+        Assert.Equal(
+            ["Get a list of changes. Use the fields parameter.", "/tas/api/operatorChanges?fields=id&query=phase==rfc", "- One", "- Two, see the docs (https://example.com/x)"],
+            paragraphs);
+        Assert.Equal("A b. C.", Markdown.OneLine("A <i>b</i>.\n\nC."));
+    }
+
+    [Fact]
+    public void One_line_descriptions_read_lists_as_commas_and_drop_relative_links()
+    {
+        Assert.Equal("The fields are: id, name, simple_field See the tutorial (https://example.com/t). This is a filter parameter",
+            Markdown.OneLine("""
+                The fields are:
+                - id
+                - name
+                - simple_field
+
+                See the [tutorial](https://example.com/t). _This is a filter parameter_
+                """));
+        Assert.Equal("See the tutorial.", Markdown.OneLine("See the [tutorial](../tutorial.html#query)."));
+    }
+
+    [Fact]
+    public void A_dropped_sample_the_text_introduces_points_to_the_online_docs()
+    {
+        var paragraphs = Markdown.Paragraphs("The response looks like below:\n```json\n{\n  \"id\": 1\n}\n```\nDone.").ToList();
+        Assert.Equal(["The response looks like below:", "(The example is in the online documentation.)", "Done."], paragraphs);
+    }
+
+    [Theory]
+    [InlineData("operatorChanges", "operator changes")]
+    [InlineData("call_types", "call types")]
+    [InlineData("card-types", "card types")]
+    [InlineData("OperatorChange", "operator change")]
+    [InlineData("SLAServices", "SLA services")]
+    public void Names_read_as_words(string name, string expected) => Assert.Equal(expected, CmdletEmitter.Words(name));
 }

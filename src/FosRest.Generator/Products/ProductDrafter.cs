@@ -160,7 +160,10 @@ public static class ProductDrafter
             if (op is null) continue;
             var summary = op.Str("summary")?.Trim();
             var description = op.Str("description")?.Trim();
-            var text = string.Join("\n\n", new[] { summary, description == summary ? null : description }.Where(s => !string.IsNullOrEmpty(s)));
+            // Specs often repeat the summary as the description's first sentence; say it once.
+            if (!string.IsNullOrEmpty(summary) && !string.IsNullOrEmpty(description) && description.StartsWith(summary.TrimEnd('.'), StringComparison.OrdinalIgnoreCase))
+                summary = null;
+            var text = string.Join("\n\n", new[] { summary, description }.Where(s => !string.IsNullOrEmpty(s)));
             if (text.Length > 0) docs[key] = text;
         }
         config.Docs = docs.Count > 0 ? docs : null;
@@ -189,6 +192,7 @@ public static class ProductDrafter
 
         if (c.Source.Verbs is { } verbs) config.Verbs = config.Verbs.Where(v => verbs.Contains(v, StringComparer.OrdinalIgnoreCase)).ToList();
         AddDocs(config, c.Document, c.ItemPath, c.ListPath);
+        config.DocsUrl ??= c.Source.DocsUrl?.Replace("{Service}", Uri.EscapeDataString(c.Service), StringComparison.Ordinal);
         foreach (var p in config.Properties.Where(p => c.Source.RequiredForNew.Contains(p.JsonName, StringComparer.OrdinalIgnoreCase)))
             p.RequiredForNew = true;
         return config;

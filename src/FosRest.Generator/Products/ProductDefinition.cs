@@ -84,6 +84,11 @@ public sealed class SourceDefinition
     public List<string> HiddenQueryParameters { get; init; } = [];
     /// <summary>Offset parameters (e.g. <c>pageStart</c>, <c>start</c>): hidden like those above, and the one a list declares is the engine's way to page through 206 Partial Content.</summary>
     public List<string> OffsetParameters { get; init; } = [];
+    /// <summary>
+    /// The online documentation for cmdlets whose operations have no <c>externalDocs</c>, e.g.
+    /// <c>https://developers.topdesk.com/explorer/?page={Service}</c>. <c>{Service}</c> is the spec file's name.
+    /// </summary>
+    public string? DocsUrl { get; init; }
     /// <summary>Only resources whose list or item path matches one of these globs (<c>*</c> one segment, <c>**</c> any). Empty: all.</summary>
     public List<string> Include { get; init; } = [];
     /// <summary>Leave out resources whose list or item path matches one of these globs.</summary>
