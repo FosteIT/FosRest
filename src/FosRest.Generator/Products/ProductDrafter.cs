@@ -18,7 +18,12 @@ public sealed class Candidate
     public required string ListPath { get; init; }
     public string? IdParam { get; init; }
     public string? ApiVersion { get; init; }
-    public required string DefaultNoun { get; init; }
+    public required string DefaultNoun { get; set; }
+    /// <summary>
+    /// The noun with the whole path folded in (<c>{Parent}</c> as <c>{Path}</c>): for a resource whose default noun
+    /// another path in the same API already has, e.g. <c>/requester/incidents/call_types</c> beside <c>/incidents/call_types</c>.
+    /// </summary>
+    public string? PathNoun { get; init; }
     public required string Area { get; init; }
     public string? CollisionNoun { get; init; }
     public string FinalNoun { get; set; } = "";
@@ -105,9 +110,12 @@ public static class ProductDrafter
     /// One candidate per noun within a module. When several spec files define it (Azure services often keep older API
     /// versions in separate folders), the source's <see cref="DuplicateNounRule"/> picks. Discovery order is kept.
     /// </summary>
-    internal static List<Candidate> Deduplicate(IReadOnlyList<Candidate> candidates, DuplicateNounRule? rule = null) =>
-        candidates
+    internal static List<Candidate> Deduplicate(IReadOnlyList<Candidate> candidates, DuplicateNounRule? rule = null)
+    {
+        var sameByAnotherKey = QualifyByPath(candidates);
+        return candidates
             .Select((c, i) => (c, i))
+            .Where(x => !sameByAnotherKey.Contains(x.c))
             // Per service: the same noun from two APIs in one module is two resources, left to ResolveNouns to qualify.
             .GroupBy(x => (x.c.Module.ToLowerInvariant(), x.c.Service.ToLowerInvariant(), x.c.DefaultNoun.ToLowerInvariant()))
             .Select(g => (rule ?? g.First().c.Source.DuplicateNouns) == DuplicateNounRule.First
@@ -119,6 +127,37 @@ public static class ProductDrafter
             .OrderBy(x => x.i)
             .Select(x => x.c)
             .ToList();
+    }
+
+    /// <summary>
+    /// Where path nouns are drafted, the same noun from different paths of one API:
+    /// <list type="bullet">
+    /// <item>Paths with the same names are the same things by another key (<c>/incidents/number/{number}/actions</c>
+    /// beside <c>/incidents/id/{id}/actions</c>, <c>/reservations/number/{number}</c> beside <c>/reservations</c>): the
+    /// one with the fewest placeholders, then the shortest, stays; the others are returned, to be left out.</item>
+    /// <item>Paths with different names are different resources, not versions of one: each takes its
+    /// <see cref="Candidate.PathNoun"/> (<c>/requester/incidents/call_types</c> → RequesterIncidentCallType).</item>
+    /// </list>
+    /// </summary>
+    private static HashSet<Candidate> QualifyByPath(IReadOnlyList<Candidate> candidates)
+    {
+        var sameByAnotherKey = new HashSet<Candidate>();
+        var groups = candidates.Where(c => c.PathNoun is not null)
+            .GroupBy(c => (c.Module.ToLowerInvariant(), c.Service.ToLowerInvariant(), c.DefaultNoun.ToLowerInvariant())).ToList();
+        foreach (var group in groups)
+        {
+            var byNames = group.GroupBy(c => c.PathNoun!, StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var names in byNames)
+            {
+                var shapes = names.GroupBy(c => PathShape.Of(c.ListPath), StringComparer.Ordinal)
+                    .OrderBy(g => g.Key.Split("{}").Length).ThenBy(g => g.Key.Length).ToList();
+                foreach (var other in shapes.Skip(1)) sameByAnotherKey.UnionWith(other);
+            }
+            if (byNames.Count > 1)
+                foreach (var c in group.Where(c => !sameByAnotherKey.Contains(c))) c.DefaultNoun = c.PathNoun!;
+        }
+        return sameByAnotherKey;
+    }
 
     /// <summary>
     /// Sets each candidate's final noun: a default noun produced by more than one service takes the collision noun
@@ -187,6 +226,7 @@ public static class ProductDrafter
                 ServerPathOnly = c.Source.ServerUrl == ServerUrlMode.PathOnly, QueryStyle = c.Source.QueryParameters, HiddenQueryParameters = c.Source.HiddenQueryParameters,
                 OffsetParameters = c.Source.OffsetParameters,
                 Prefix = product.Prefix,
+                Nested = c.Source.NestedResources,
             }, log);
         }
 
@@ -277,7 +317,7 @@ public static class ProductDrafter
     private static List<Candidate> FromSwagger(JsonObject document, string label, SourceDefinition source, string engine, string rawService, string service, string? apiVersion, DraftResult result)
     {
         var found = new List<Candidate>();
-        foreach (var c in SwaggerTopLevel.Discover(document, source.ScopeTokens, source.ItemPathPatterns))
+        foreach (var c in SwaggerTopLevel.Discover(document, source.ScopeTokens, source.ItemPathPatterns, source.NestedResources))
         {
             if (!PathFilter.Keep(source, c.ItemPath, c.ListPath)) continue;
             try
@@ -298,14 +338,21 @@ public static class ProductDrafter
         string? itemPath, string listPath, string? idParam, string? apiVersion)
     {
         var english = source.Singular == SingularRule.English;
-        var resource = listPath.TrimEnd('/').Split('/')[^1];
+        var nested = source.NestedResources;
+        // Nested paths are named by their literal segments: /incidents/id/{id}/actions is Incident + Action.
+        var names = nested ? PathShape.NameSegments(listPath) : null;
+        var resource = names is { Count: > 0 } ? names[^1] : listPath.TrimEnd('/').Split('/')[^1];
         var singular = Naming.PascalCase(Naming.Singular(resource, english));
         string Expand(string template) => template
             .Replace("{Engine}", engine).Replace("{Service}", service).Replace("{Tag}", tag ?? "Misc")
-            .Replace("{Parent}", ParentToken(listPath, singular, english)).Replace("{Singular}", singular).Replace("{Resource}", Naming.PascalCase(resource));
+            .Replace("{Parent}", names is null ? ParentToken(listPath, singular, english) : Parents([.. PathShape.ParentNames(listPath), resource], singular, english))
+            .Replace("{Path}", names is null ? "" : Parents(names, singular, english))
+            .Replace("{Singular}", singular).Replace("{Resource}", Naming.PascalCase(resource));
 
-        var noun = source.Nouns.TryGetValue(listPath, out var fixedNoun) || (itemPath is not null && source.Nouns.TryGetValue(itemPath, out fixedNoun)) ? fixedNoun
+        var isFixed = source.Nouns.TryGetValue(listPath, out var fixedNoun) || (itemPath is not null && source.Nouns.TryGetValue(itemPath, out fixedNoun));
+        var noun = isFixed ? fixedNoun!
             : source.NounFromOperationId ? OperationIdNoun(document, engine, itemPath, listPath) ?? Expand(source.Noun) : Expand(source.Noun);
+        var pathNoun = nested && !isFixed && source.Noun.Contains("{Parent}", StringComparison.Ordinal) ? Expand(source.Noun.Replace("{Parent}", "{Path}")) : null;
         return new Candidate
         {
             Service = rawService,
@@ -318,6 +365,7 @@ public static class ProductDrafter
             IdParam = idParam,
             ApiVersion = apiVersion,
             DefaultNoun = noun,
+            PathNoun = pathNoun,
             CollisionNoun = source.CollisionNoun is null ? null : Expand(source.CollisionNoun),
             Area = Expand(source.Area),
         };
@@ -328,6 +376,20 @@ public static class ProductDrafter
     /// <c>Incident</c>), or nothing for a top-level collection or when the noun already starts with it
     /// (<c>/changes/changeStatuses</c>).
     /// </summary>
+    /// <summary>
+    /// Every name segment before the last, singular and PascalCase - <c>{Path}</c> (all of them) and nested
+    /// <c>{Parent}</c> (the one before) - leaving out a segment the noun already starts with.
+    /// </summary>
+    private static string Parents(IReadOnlyList<string> names, string singular, bool english)
+    {
+        var parents = names.Take(names.Count - 1).Select(n => Naming.PascalCase(Naming.Singular(n, english))).ToList();
+        // A whole word only: ChangeStatus under changes drops Change, Operatorgroup under operators keeps Operator.
+        if (parents.Count > 0 && singular.StartsWith(parents[^1], StringComparison.OrdinalIgnoreCase)
+            && (singular.Length == parents[^1].Length || char.IsUpper(singular[parents[^1].Length])))
+            parents.RemoveAt(parents.Count - 1);
+        return string.Concat(parents);
+    }
+
     private static string ParentToken(string listPath, string singular, bool english)
     {
         // Placeholders and version segments (/reporting/1.0.0/roles) aren't names.

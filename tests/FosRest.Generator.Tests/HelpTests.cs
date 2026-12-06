@@ -133,4 +133,13 @@ public class HelpTests
     [InlineData("OperatorChange", "operator change")]
     [InlineData("SLAServices", "SLA services")]
     public void Names_read_as_words(string name, string expected) => Assert.Equal(expected, CmdletEmitter.Words(name));
+
+    [Theory]
+    [InlineData("TOPdesk incident action", "TOPdesk incident actions")]
+    [InlineData("TOPdesk category", "TOPdesk categories")]
+    [InlineData("TOPdesk status", "TOPdesk statuses")]
+    [InlineData("TOPdesk operational series", "TOPdesk operational series")]
+    [InlineData("TOPdesk SLA", "TOPdesk SLAs")]
+    [InlineData("TOPdesk key", "TOPdesk keys")]
+    public void Plurals(string single, string expected) => Assert.Equal(expected, CmdletEmitter.Plural(single));
 }

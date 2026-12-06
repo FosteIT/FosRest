@@ -37,48 +37,94 @@ public static partial class SwaggerTopLevel
     /// How an item path relates to its collection, tried in order: <c>{list}/{id}</c> (the default and always first) and,
     /// e.g., <c>{list}/id/{id}</c> for TOPdesk's <c>/incidents/id/{id}</c>.
     /// </param>
-    public static IReadOnlyList<SwaggerCandidate> Discover(JsonObject document, IReadOnlyList<string>? scopeTokens = null, IReadOnlyList<string>? itemPathPatterns = null)
+    /// <param name="nested">
+    /// Also resources under an item - <c>/incidents/id/{id}/actions</c>, its parent's placeholders as parameters - and
+    /// every other GET path with placeholders as a list-only resource. Lists and items are then matched by shape, not
+    /// placeholder name, and operations answering only with something other than JSON are left out. (The same
+    /// children by another key, <c>/incidents/number/{number}/actions</c>, get the same noun; drafting keeps one.)
+    /// </param>
+    public static IReadOnlyList<SwaggerCandidate> Discover(JsonObject document, IReadOnlyList<string>? scopeTokens = null, IReadOnlyList<string>? itemPathPatterns = null, bool nested = false)
     {
         scopeTokens ??= ArmScopeTokens;
         var paths = document.Obj("paths");
         if (paths is null) return [];
         var extraPatterns = (itemPathPatterns ?? []).Where(p => p != "{list}/{id}").Select(PatternRegex).ToList();
 
+        // Nested: paths with a JSON GET by shape, the first spelling kept.
+        var byShape = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (nested)
+            foreach (var (path, ops) in paths)
+                if (ops.Has("get") && ReturnsJson(document, ops.Prop("get"))) byShape.TryAdd(PathShape.Of(path), path);
+        string? ListWithGet(string path) => nested ? byShape.GetValueOrDefault(PathShape.Of(path)) : paths.Prop(path).Has("get") ? path : null;
+
         var results = new List<SwaggerCandidate>();
         foreach (var (itemPath, ops) in paths)
         {
             var idMatch = TrailingParamRegex().Match(itemPath);
             if (!idMatch.Success || !ops.Has("get")) continue;
+            if (nested && !ReturnsJson(document, ops.Prop("get"))) continue;
 
             var idParam = idMatch.Groups[1].Value;
             var listPath = itemPath[..^idMatch.Value.Length].TrimEnd('/');
-            var listOps = listPath.Length == 0 ? null : paths.Prop(listPath);
-            if (!listOps.Has("get"))
+            if (listPath.Length == 0) continue;
+            if (ListWithGet(listPath) is { } found) listPath = found;
+            else
             {
                 // The collection may sit further up: /incidents for /incidents/id/{id}.
-                var alternative = extraPatterns.Select(p => p.Match(itemPath)).FirstOrDefault(m => m.Success && paths.Prop(m.Groups["list"].Value).Has("get"));
+                var alternative = extraPatterns.Select(p => p.Match(itemPath)).FirstOrDefault(m => m.Success && ListWithGet(m.Groups["list"].Value) is not null);
                 if (alternative is null) continue;
-                listPath = alternative.Groups["list"].Value;
-                listOps = paths.Prop(listPath);
+                listPath = ListWithGet(alternative.Groups["list"].Value)!;
             }
             if (listPath.Length == 0) continue;
 
             var others = ParamRegex().Matches(itemPath).Select(m => m.Groups[1].Value)
                 .Where(t => !string.Equals(t, idParam, StringComparison.OrdinalIgnoreCase));
-            if (others.Any(t => !scopeTokens.Contains(t, StringComparer.OrdinalIgnoreCase))) continue;
+            if (!nested && others.Any(t => !scopeTokens.Contains(t, StringComparer.OrdinalIgnoreCase))) continue;
 
-            results.Add(new SwaggerCandidate(itemPath, listPath, idParam, ops.Has("put"), ops.Has("patch"), ops.Has("delete"), listOps.Has("post")));
+            results.Add(new SwaggerCandidate(itemPath, listPath, idParam, ops.Has("put"), ops.Has("patch"), ops.Has("delete"), paths.Prop(listPath).Has("post")));
         }
 
         // A collection with several item paths (/incidents/id/{id}, /incidents/number/{number}) keeps the first.
-        results = results.GroupBy(r => r.ListPath, StringComparer.Ordinal).Select(g => g.First()).ToList();
+        var byList = results.GroupBy(r => nested ? PathShape.Of(r.ListPath) : r.ListPath, StringComparer.Ordinal).ToList();
+        results = byList.Select(g => g.First()).ToList();
         var claimed = results.Select(r => r.ListPath).ToHashSet(StringComparer.Ordinal);
+        if (nested)
+        {
+            // The other keys' item paths are the same resources, not lists of their own.
+            claimed = byList.SelectMany(g => g.Select(r => r.ItemPath!).Append(g.Key)).Select(PathShape.Of).ToHashSet(StringComparer.Ordinal);
+            foreach (var (shape, path) in byShape)
+            {
+                if (claimed.Contains(shape)) continue;
+                claimed.Add(shape);
+                results.Add(new SwaggerCandidate(null, path, null, false, false, false, paths.Prop(path).Has("post")));
+            }
+            return results;
+        }
+
         foreach (var (path, ops) in paths)
         {
             if (ParamRegex().IsMatch(path) || !ops.Has("get") || claimed.Contains(path)) continue;
             results.Add(new SwaggerCandidate(null, path, null, false, false, false, ops.Has("post")));
         }
         return results;
+    }
+
+    /// <summary>
+    /// Whether an operation's success answer can be JSON: false only when it declares content types and none is JSON
+    /// (or <c>*/*</c>) - an image or a file download. Undeclared counts as JSON.
+    /// </summary>
+    internal static bool ReturnsJson(JsonObject document, JsonNode? operation)
+    {
+        if (operation is null) return false;
+        static bool Json(string type) => type.Contains("json", StringComparison.OrdinalIgnoreCase) || type.StartsWith("*/*", StringComparison.Ordinal);
+        if (operation.Obj("responses") is { } responses)
+        {
+            var success = responses.Where(r => r.Key.StartsWith('2')).Select(r => r.Value.Obj("content")).Where(c => c is { Count: > 0 }).ToList();
+            if (success.Count > 0) return success.Any(c => c!.Select(kv => kv.Key).Any(Json));
+        }
+        var produces = operation.Arr("produces") ?? document.Arr("produces");
+        if (produces is { Count: > 0 }) return produces.Any(p => p?.GetValue<string>() is { } t && Json(t));
+        return true;
     }
 
     public sealed record DraftRequest
@@ -104,6 +150,8 @@ public static partial class SwaggerTopLevel
         public IReadOnlyList<string> HiddenQueryParameters { get; init; } = [];
         /// <summary>Offset parameters, hidden too; the one the list operation declares becomes the config's <see cref="ResourceConfig.OffsetParameter"/>.</summary>
         public IReadOnlyList<string> OffsetParameters { get; init; } = [];
+        /// <summary>A nested resource (see <see cref="Discover"/>): placeholders named after their collections, the list's spelling winning.</summary>
+        public bool Nested { get; init; }
     }
 
     public static ResourceConfig Draft(JsonObject document, DraftRequest r, IDraftLog log)
@@ -121,7 +169,7 @@ public static partial class SwaggerTopLevel
             return new ResourceConfig
             {
                 Module = r.Module, Engine = r.Engine, Area = r.Area, Noun = r.Noun,
-                ListPathTemplate = basePath + r.ListPath, ApiVersion = r.ApiVersion, Verbs = ["Get"], Prefix = r.Prefix,
+                ListPathTemplate = basePath + (r.Nested ? Rename(r.ListPath, PathShape.ParameterNames(r.ListPath, TrailingParamRegex().Match(r.ListPath) is { Success: true } t ? t.Groups[1].Value : null)) : r.ListPath), ApiVersion = r.ApiVersion, Verbs = ["Get"], Prefix = r.Prefix,
                 QueryStyle = r.QueryStyle,
                 ListQueryParameters = spec ? QueryParameters(document, paths.Prop(r.ListPath).Prop("get"), [], hidden, r.Noun, log) : [],
                 OffsetParameter = DeclaredParameter(document, paths.Prop(r.ListPath).Prop("get"), r.OffsetParameters),
@@ -175,6 +223,17 @@ public static partial class SwaggerTopLevel
         var listPath = !string.IsNullOrEmpty(r.ListPath)
             ? basePath + r.ListPath
             : Regex.Replace(resourcePath, $@"/\{{{Regex.Escape(idParamName)}\}}$", "", RegexOptions.IgnoreCase);
+        if (r.Nested && !string.IsNullOrEmpty(r.ListPath))
+        {
+            // The list's placeholders, then the item's own: /incidents/id/{id}/actions + /{actionid}, whatever the item path called the parent.
+            var listSegments = r.ListPath.Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
+            var itemPath = r.ListPath.TrimEnd('/') + "/" + string.Join("/", r.ItemPath.Split('/', StringSplitOptions.RemoveEmptyEntries).Skip(listSegments));
+            var names = PathShape.ParameterNames(itemPath, r.IdParam);
+            idParamName = r.IdParamOverride ?? names[r.IdParam];
+            names[r.IdParam] = idParamName;
+            resourcePath = basePath + Rename(itemPath, names);
+            listPath = basePath + Rename(r.ListPath, names);
+        }
 
         foreach (var token in Naming.PathParams(resourcePath))
         {
@@ -400,6 +459,10 @@ public static partial class SwaggerTopLevel
         JsonValueKind.String => string.Equals(v.GetValue<string>(), "true", StringComparison.OrdinalIgnoreCase),
         _ => false,
     };
+
+    /// <summary>Every <c>{token}</c> the map names, renamed in one pass.</summary>
+    private static string Rename(string template, IReadOnlyDictionary<string, string> names) =>
+        ParamRegex().Replace(template, m => names.TryGetValue(m.Groups[1].Value, out var name) ? "{" + name + "}" : m.Value);
 
     private static string ReplaceToken(string template, string token, string replacement) =>
         Regex.Replace(template, Regex.Escape("{" + token + "}"), "{" + replacement.Replace("$", "$$") + "}", RegexOptions.IgnoreCase);

@@ -136,6 +136,82 @@ public class SpecQueryTests
     public void English_singulars(string plural, string expected) => Assert.Equal(expected, Naming.Singular(plural, english: true));
 
     [Fact]
+    public async Task Nested_resources_take_their_parents_as_parameters_and_their_names_from_the_path()
+    {
+        var dir = Directory.CreateTempSubdirectory("fosrest-test-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "specs"));
+            await File.WriteAllTextAsync(Path.Combine(dir, "specs", "incident.yaml"), """
+                openapi: 3.0.0
+                servers: [ { url: "https://x.test/tas/api" } ]
+                paths:
+                  /incidents: { get: {} }
+                  /incidents/id/{id}: { get: {} }
+                  /incidents/number/{number}: { get: {} }
+                  /incidents/number/{number}/actions: { get: {} }
+                  /incidents/id/{id}/actions: { get: {} }
+                  /incidents/id/{incidentid}/actions/{actionid}: { get: {} }
+                  /incidents/id/{id}/progresstrail/count: { get: {} }
+                  /requester/incidents/id/{id}/actions: { get: {} }
+                  /incidents/call_types: { get: {} }
+                  /requester/incidents/call_types: { get: {} }
+                  /persons/{id}/contract: { get: {} }
+                  /assets/{assetId}/history/currentItems: { get: {} }
+                  /operators: { get: {} }
+                  /operators/id/{id}/operatorgroups: { get: {} }
+                  /logo: { get: { responses: { "200": { content: { "image/*": {} } } } } }
+                """);
+            var product = new ProductDefinition
+            {
+                Name = "TOPdesk",
+                Engine = new EngineReference("TOPdesk", new EngineConfig { Name = "TOPdesk", BaseUrl = "https://{topdesk_host}" }),
+                Sources =
+                [
+                    new SourceDefinition
+                    {
+                        Kind = SourceKind.SwaggerTopLevel, Spec = "specs/*", Convention = CrudConvention.Rest, ScopeTokens = [], ItemPathPatterns = ["{list}/id/{id}"],
+                        ServerUrl = ServerUrlMode.PathOnly, NestedResources = true,
+                        Module = "Fos.TOPdesk", Noun = "TOPdesk{Parent}{Singular}", CollisionNoun = "TOPdesk{Service}{Parent}{Singular}",
+                    },
+                ],
+            };
+            var result = await ProductDrafter.DraftAsync(product, new DraftOptions { ProductDirectory = dir, Log = new CollectingDraftLog() });
+            var configs = result.Modules["Fos.TOPdesk"].ToDictionary(c => c.Noun, c => (c.ListPathTemplate, c.ResourcePathTemplate));
+
+            Assert.Equal(new Dictionary<string, (string?, string?)>
+            {
+                // Top level, as before.
+                ["TOPdeskIncident"] = ("/tas/api/incidents", "/tas/api/incidents/id/{Id}"),
+                ["TOPdeskIncidentCallType"] = ("/tas/api/incidents/call_types", null),
+                ["TOPdeskOperator"] = ("/tas/api/operators", null),
+                // A parent's generic key takes its collection's name; the item's own spelling ({incidentid}) gives way to the list's.
+                ["TOPdeskIncidentAction"] = ("/tas/api/incidents/id/{IncidentId}/actions", "/tas/api/incidents/id/{IncidentId}/actions/{ActionId}"),
+                // The parent runs from the collection owning the id.
+                ["TOPdeskIncidentProgresstrailCount"] = ("/tas/api/incidents/id/{IncidentId}/progresstrail/count", null),
+                ["TOPdeskAssetHistoryCurrentItem"] = ("/tas/api/assets/{AssetId}/history/currentItems", null),
+                ["TOPdeskPersonContract"] = ("/tas/api/persons/{PersonId}/contract", null),
+                // Operatorgroup doesn't start with the word Operator, so the parent stays.
+                ["TOPdeskOperatorOperatorgroup"] = ("/tas/api/operators/id/{OperatorId}/operatorgroups", null),
+                // The same noun from another path of the API is qualified with the whole path, not dropped.
+                ["TOPdeskRequesterIncidentAction"] = ("/tas/api/requester/incidents/id/{IncidentId}/actions", null),
+                ["TOPdeskRequesterIncidentCallType"] = ("/tas/api/requester/incidents/call_types", null),
+                // Left out: /incidents/number/... (the same things by another key) and /logo (an image, not JSON).
+            }, configs);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("/incidents/id/{id}/actions/{actionid}", "actionid", "id=IncidentId,actionid=ActionId")]
+    [InlineData("/requesterChanges/{entityId}/attachments", null, "entityId=RequesterChangeId")]
+    [InlineData("/operationalActivities/{identifier}/emails/{emailId}", "emailId", "identifier=OperationalActivityIdentifier,emailId=EmailId")]
+    [InlineData("/emails/id/{id}", "id", "id=Id")]
+    [InlineData("/incidents/free_fields/{tab}/searchlists/{searchlist}", "searchlist", "tab=Tab,searchlist=Searchlist")]
+    public void Nested_placeholders_are_named_after_their_collections(string path, string? trailing, string expected) =>
+        Assert.Equal(expected, string.Join(",", PathShape.ParameterNames(path, trailing).Select(kv => $"{kv.Key}={kv.Value}")));
+
+    [Fact]
     public async Task A_folder_of_specs_qualifies_nouns_two_apis_share()
     {
         var dir = Directory.CreateTempSubdirectory("fosrest-test-").FullName;

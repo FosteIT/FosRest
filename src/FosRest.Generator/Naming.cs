@@ -24,6 +24,7 @@ public static partial class Naming
         if (string.IsNullOrEmpty(plural)) throw new ArgumentException("Cannot singularize an empty name.", nameof(plural));
         if (english)
         {
+            if (plural.EndsWith("series", StringComparison.OrdinalIgnoreCase)) return plural;
             if (plural.EndsWith("uses", StringComparison.OrdinalIgnoreCase)) return plural[..^2];
             if (EsRegex().IsMatch(plural)) return plural[..^2];
             if (plural.EndsWith("us", StringComparison.OrdinalIgnoreCase) || plural.EndsWith("is", StringComparison.OrdinalIgnoreCase)) return plural;

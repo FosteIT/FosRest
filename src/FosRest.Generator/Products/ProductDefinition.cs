@@ -85,6 +85,12 @@ public sealed class SourceDefinition
     /// <summary>Offset parameters (e.g. <c>pageStart</c>, <c>start</c>): hidden like those above, and the one a list declares is the engine's way to page through 206 Partial Content.</summary>
     public List<string> OffsetParameters { get; init; } = [];
     /// <summary>
+    /// Also resources under an item (<c>/incidents/id/{id}/actions</c>: <c>Get-FosTOPdeskIncidentAction -IncidentId</c>),
+    /// and every other GET path with placeholders as a Get cmdlet taking them. Off: top-level resources only, other
+    /// placeholders allowed only as <see cref="ScopeTokens"/> (Azure's subscription and resource group).
+    /// </summary>
+    public bool NestedResources { get; init; }
+    /// <summary>
     /// The online documentation for cmdlets whose operations have no <c>externalDocs</c>, e.g.
     /// <c>https://developers.topdesk.com/explorer/?page={Service}</c>. <c>{Service}</c> is the spec file's name.
     /// </summary>
