@@ -15,7 +15,7 @@ public class HelpTests
         var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
         {
-            var path = Path.Combine(dir.FullName, "src", "FosRest.Engine.PowerShell", "bin", configuration, "net8.0", "FosRest.Engine.PowerShell.dll");
+            var path = Path.Combine(dir.FullName, "src", "FosRest.Engine.PowerShell", "bin", configuration, "net10.0", "FosRest.Engine.PowerShell.dll");
             if (File.Exists(path)) return path;
         }
         throw new FileNotFoundException("FosRest.Engine.PowerShell.dll not built.");

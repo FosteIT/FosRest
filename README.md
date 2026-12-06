@@ -34,8 +34,8 @@ Generated products are named `Fos.{Vendor}` in every language: the PowerShell mo
 is the generator and runtime (`FosRest.Engine`); `Fos.*` is what it produces. The old generator's `PS.*` names and `PS`
 cmdlet prefix are gone, except in `tools/compare-products/`, which keeps them to compare against its output.
 
-Needs the .NET 10 SDK to build. The libraries target `net8.0`, so the modules run on PowerShell 7.4 and later
-(Windows PowerShell 5.1 is not supported).
+Needs the .NET 10 SDK to build. Everything targets `net10.0` - .NET 8 left support in November 2026 - so the modules
+run on PowerShell 7.6 and later, which runs on .NET 10 (7.4 and 7.5, and Windows PowerShell 5.1, can't load them).
 
 ```powershell
 dotnet build                  # lays out artifacts/modules/FosRest.Engine/

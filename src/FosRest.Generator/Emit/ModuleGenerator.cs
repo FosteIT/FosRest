@@ -113,7 +113,7 @@ public static class ModuleGenerator
         // Get-Help text: the help file beside each module, from its cmdlets and their doc comments.
         foreach (var m in generated.Modules)
         {
-            var bin = Path.Combine(outDir, "src", m.ModuleName, m.PowerShellAssembly, "bin", "Release", "net8.0");
+            var bin = Path.Combine(outDir, "src", m.ModuleName, m.PowerShellAssembly, "bin", "Release", ProjectEmitter.TargetFramework);
             var (helpFile, cmdlets) = Help.MamlHelpWriter.Write(Path.Combine(bin, m.PowerShellAssembly + ".dll"), Path.Combine(outDir, "modules", m.ModuleName, "en-US"));
             log($"Help for {cmdlets} cmdlet(s): {helpFile}");
         }

@@ -62,7 +62,7 @@ if (-not (Test-Path "$baseline\Graph\PS-Graph-bulk.json") -or -not (Test-Path "$
 
 Write-Host 'Building FosRest and the comparison tools...' -ForegroundColor Cyan
 Invoke-Native dotnet @('build', (Join-Path $root 'FosRest.slnx'), '-c', 'Release', '-nologo', '-v', 'q')
-$fosrest = Join-Path $root 'src\FosRest.Generator.Cli\bin\Release\net8.0\fosrest.exe'
+$fosrest = Join-Path $root 'src\FosRest.Generator.Cli\bin\Release\net10.0\fosrest.exe'
 $compareConfigs = Join-Path $root 'tools\FosRest.Compare\bin\Release\net10.0\FosRest.Compare.exe'
 $compareModules = Join-Path $root 'tools\FosRest.CompareModules\bin\Release\net10.0\FosRest.CompareModules.exe'
 $oldEngine = Join-Path $root 'FosRest.Engine\FosRest.Engine.psd1'

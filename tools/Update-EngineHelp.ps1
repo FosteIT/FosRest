@@ -14,7 +14,7 @@ if ($LASTEXITCODE -ne 0) { throw 'Building fosrest failed.' }
 & dotnet build (Join-Path $root 'src\FosRest.Engine.PowerShell') -c Release -nologo -v q
 if ($LASTEXITCODE -ne 0) { throw 'Building FosRest.Engine.PowerShell failed.' }
 
-$fosrest = Join-Path $root 'src\FosRest.Generator.Cli\bin\Release\net8.0\fosrest.exe'
-$assembly = Join-Path $root 'src\FosRest.Engine.PowerShell\bin\Release\net8.0\FosRest.Engine.PowerShell.dll'
+$fosrest = Join-Path $root 'src\FosRest.Generator.Cli\bin\Release\net10.0\fosrest.exe'
+$assembly = Join-Path $root 'src\FosRest.Engine.PowerShell\bin\Release\net10.0\FosRest.Engine.PowerShell.dll'
 & $fosrest help-file $assembly --out (Join-Path $root 'src\FosRest.Engine.PowerShell\en-US')
 if ($LASTEXITCODE -ne 0) { throw 'fosrest help-file failed.' }
