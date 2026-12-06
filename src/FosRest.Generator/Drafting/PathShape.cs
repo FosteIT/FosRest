@@ -18,13 +18,17 @@ internal static partial class PathShape
 
     /// <summary>
     /// The segments that name things: not placeholders, not versions (<c>/reporting/1.0.0/roles</c>), and not key
-    /// segments - the <c>id</c> in <c>/incidents/id/{id}</c>, which says which key follows rather than what it is.
+    /// segments - the <c>id</c> in <c>/incidents/id/{id}</c>, which says which key follows rather than what it is - nor
+    /// punctuation (Cloudflare's <c>/dataset/-/groups</c>).
     /// </summary>
     public static List<string> NameSegments(string path)
     {
         var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        return segments.Where((s, i) => !IsPlaceholder(s) && !VersionRegex().IsMatch(s) && !IsKeySegment(segments, i)).ToList();
+        return segments.Where((_, i) => IsName(segments, i)).ToList();
     }
+
+    private static bool IsName(string[] segments, int i) =>
+        !IsPlaceholder(segments[i]) && !VersionRegex().IsMatch(segments[i]) && !IsKeySegment(segments, i) && segments[i].Any(char.IsLetterOrDigit);
 
     /// <summary>
     /// The names before the resource that say whose it is: from the collection owning the last placeholder before it
@@ -34,7 +38,7 @@ internal static partial class PathShape
     public static List<string> ParentNames(string path)
     {
         var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        bool IsName(int i) => !IsPlaceholder(segments[i]) && !VersionRegex().IsMatch(segments[i]) && !IsKeySegment(segments, i);
+        bool IsName(int i) => PathShape.IsName(segments, i);
         var resource = Enumerable.Range(0, segments.Length).LastOrDefault(IsName, -1);
         if (resource < 0) return [];
         var placeholder = Enumerable.Range(0, resource).LastOrDefault(i => IsPlaceholder(segments[i]), -1);

@@ -133,6 +133,10 @@ public class SpecQueryTests
     [InlineData("policies", "policy")]
     [InlineData("persons", "person")]
     [InlineData("diskAccesses", "diskAccess")]
+    [InlineData("dns", "dns")]
+    [InlineData("secondary_dns", "secondary_dns")]
+    [InlineData("edns", "edns")]
+    [InlineData("ReverseDns", "ReverseDns")]
     public void English_singulars(string plural, string expected) => Assert.Equal(expected, Naming.Singular(plural, english: true));
 
     [Fact]
@@ -210,6 +214,15 @@ public class SpecQueryTests
     [InlineData("/incidents/free_fields/{tab}/searchlists/{searchlist}", "searchlist", "tab=Tab,searchlist=Searchlist")]
     public void Nested_placeholders_are_named_after_their_collections(string path, string? trailing, string expected) =>
         Assert.Equal(expected, string.Join(",", PathShape.ParameterNames(path, trailing).Select(kv => $"{kv.Key}={kv.Value}")));
+
+    [Fact]
+    public void Punctuation_segments_name_nothing()
+    {
+        // Cloudflare's /dataset/-/groups: no "-" in the noun.
+        const string path = "/accounts/{account_id}/cloudforce-one/events/dataset/-/groups";
+        Assert.Equal(["accounts", "cloudforce-one", "events", "dataset", "groups"], PathShape.NameSegments(path));
+        Assert.Equal(["accounts", "cloudforce-one", "events", "dataset"], PathShape.ParentNames(path));
+    }
 
     [Fact]
     public async Task A_folder_of_specs_qualifies_nouns_two_apis_share()

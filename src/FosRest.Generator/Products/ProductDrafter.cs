@@ -424,9 +424,9 @@ public static partial class ProductDrafter
 
     private static string ParentToken(string listPath, string singular, bool english)
     {
-        // Placeholders and version segments (/reporting/1.0.0/roles) aren't names.
+        // Placeholders, version segments (/reporting/1.0.0/roles) and punctuation (/dataset/-/groups) aren't names.
         var segments = listPath.Split('/', StringSplitOptions.RemoveEmptyEntries)
-            .Where(s => !s.StartsWith('{') && !System.Text.RegularExpressions.Regex.IsMatch(s, @"^v?\d+([._-]\d+)*$")).ToList();
+            .Where(s => !s.StartsWith('{') && !System.Text.RegularExpressions.Regex.IsMatch(s, @"^v?\d+([._-]\d+)*$") && s.Any(char.IsLetterOrDigit)).ToList();
         if (segments.Count < 2) return "";
         var parent = Naming.PascalCase(Naming.Singular(segments[^2], english));
         return singular.StartsWith(parent, StringComparison.OrdinalIgnoreCase) ? "" : parent;
