@@ -37,6 +37,12 @@ public enum AuthScheme
     OAuth2DeviceCode,
     /// <summary>Login, refresh and logout are delegated to a registered <see cref="AuthPlugin"/>.</summary>
     Custom,
+    /// <summary>
+    /// The resource owner password grant: a username and password (and client ID) for a token, e.g. FortiCloud's IAM API
+    /// users. With a refresh token in the answer the session then behaves like <see cref="OAuth2RefreshToken"/>; without
+    /// one it signs in again before the token expires.
+    /// </summary>
+    OAuth2Password,
 }
 
 /// <summary>How a 404 response is treated.</summary>
@@ -98,6 +104,11 @@ public sealed record EngineConfig
     /// A get, create, update or action returns what is there (the whole body when it isn't). Empty: responses are the resource.
     /// </summary>
     public IReadOnlyList<string> ResultPath { get; init; } = [];
+    /// <summary>
+    /// A get by id answers with an array holding the one item (FortiOS's <c>results: [ {...} ]</c>): the first item is
+    /// the resource. Writes and actions are returned as they come.
+    /// </summary>
+    public bool SingleResultInArray { get; init; }
     /// <summary>Turns on computed paging: the query parameter set on every request (Cloudflare's <c>page</c>).</summary>
     public string? PageParamName { get; init; }
     /// <summary>The page parameter's value on the first request; later pages increment it.</summary>
@@ -144,6 +155,8 @@ public sealed record EngineConfig
     public AuthScheme AuthScheme { get; init; } = AuthScheme.None;
     /// <summary>OAuth2 token endpoint. May contain <c>{TenantId}</c>.</summary>
     public string? TokenUrl { get; init; }
+    /// <summary>Token requests send their fields as a JSON object rather than a form (FortiCloud's IAM).</summary>
+    public bool TokenRequestJson { get; init; }
     /// <summary>The OAuth2 scope requested when a connect call names none, e.g. <c>https://graph.microsoft.com/.default</c>.</summary>
     public string? DefaultScope { get; init; }
     /// <summary>The <see cref="AuthPlugin"/> used by <see cref="AuthScheme.Custom"/> when a connect call names none.</summary>

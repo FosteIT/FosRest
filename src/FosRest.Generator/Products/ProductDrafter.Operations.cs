@@ -37,6 +37,17 @@ public static partial class ProductDrafter
         ["rollback"] = "Invoke", ["dismiss"] = "Invoke", ["undismiss"] = "Invoke", ["retry"] = "Invoke", ["kick"] = "Invoke",
         ["mute"] = "Invoke", ["unmute"] = "Invoke", ["play"] = "Start", ["activate"] = "Enable", ["deactivate"] = "Disable",
         ["arm"] = "Invoke", ["disarm"] = "Invoke",
+        // FortiOS's monitor actions: /system/os/reboot, /system/firmware/upgrade, /firewall/session/clear_all, ...
+        ["reboot"] = "Restart", ["shutdown"] = "Stop", ["kill"] = "Stop", ["abort"] = "Stop", ["bounce"] = "Restart",
+        ["upgrade"] = "Update", ["update"] = "Update", ["refresh"] = "Update", ["set"] = "Set", ["change"] = "Set",
+        ["download"] = "Save", ["save"] = "Save", ["backup"] = "Backup", ["dump"] = "Export", ["format"] = "Format",
+        ["clear"] = "Clear", ["flush"] = "Clear", ["login"] = "Connect", ["connect"] = "Connect",
+        ["logout"] = "Disconnect", ["disconnect"] = "Disconnect", ["deauth"] = "Disconnect", ["disassociate"] = "Disconnect",
+        ["generate"] = "New", ["deregister"] = "Unregister", ["eject"] = "Dismount", ["migrate"] = "Move", ["transfer"] = "Move",
+        ["email"] = "Send", ["sms"] = "Send", ["select"] = "Search", ["push"] = "Invoke", ["provision"] = "Invoke",
+        ["commit"] = "Invoke", ["diagnose"] = "Invoke", ["unverify"] = "Invoke",
+        // FortiCloud's asset management: everything a POST - /products/list, /products/decommission.
+        ["list"] = "Search", ["decommission"] = "Invoke",
     };
 
     /// <summary>What an operation says it does - its operationId's first word, else its summary's - as a verb.</summary>

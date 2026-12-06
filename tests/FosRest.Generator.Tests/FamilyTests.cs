@@ -181,4 +181,50 @@ public class FamilyTests
         // English singulars: statuses is Status, not Statuse.
         Assert.Contains(configs, c => c.Noun == "MerakiOrganizationStatus");
     }
+
+    [Fact]
+    public async Task Monitor_actions_take_the_verb_their_last_segment_names_and_keep_their_names_unsingularized()
+    {
+        // FortiOS's monitor API: actions as POSTs to a last segment, read-outs that aren't collections, and a
+        // parameter list written as a numbered object with a parameter listed twice.
+        const string spec = """
+            {
+              "swagger": "2.0", "basePath": "/api/v2/monitor",
+              "paths": {
+                "/system/available-certificates": { "get": { "parameters": { "0": { "name": "scope", "in": "query", "type": "string" }, "1": { "name": "scope", "in": "query", "type": "string" } } } },
+                "/system/os/reboot": { "post": { "summary": "Immediately reboot this device." } },
+                "/firewall/policy/clear_counters": { "post": {} },
+                "/sniffer/download/": { "post": { "summary": "Returns a PCAP file of the packet capture." } }
+              }
+            }
+            """;
+        var product = new ProductDefinition
+        {
+            Name = "Forti",
+            Engine = new EngineReference("FortiOS", new EngineConfig { Name = "FortiOS", BaseUrl = "https://{fortigate}", ItemsPaths = ["results"] }),
+            Sources =
+            [
+                new SourceDefinition
+                {
+                    Kind = SourceKind.SwaggerTopLevel, Spec = "specs/monitor.json", Convention = CrudConvention.Rest, ScopeTokens = [], ServerUrl = ServerUrlMode.PathOnly,
+                    NestedResources = true, OperationCmdlets = true, QueryParameters = QueryStyles.Spec, Singular = SingularRule.None,
+                    Module = "Fos.FortiOS", Noun = "FortiOSMonitor{Path}{Singular}",
+                },
+            ],
+        };
+
+        var result = await Draft(product, ("monitor.json", spec));
+        var configs = result.Modules["Fos.FortiOS"];
+
+        var certificates = Assert.Single(configs, c => c.Operation is null);
+        Assert.Equal("FortiOSMonitorSystemAvailableCertificates", certificates.Noun);
+        Assert.Equal("/api/v2/monitor/system/available-certificates", certificates.ListPathTemplate);
+        Assert.Equal(["scope"], certificates.ListQueryParameters.Select(q => q.Name));
+        Assert.Equal(
+        [
+            "Clear-FortiOSMonitorFirewallPolicyCounters",
+            "Restart-FortiOSMonitorSystemOs",
+            "Save-FortiOSMonitorSniffer",
+        ], configs.Where(c => c.Operation is not null).Select(c => $"{c.Operation!.Verb}-{c.Noun}").Order());
+    }
 }

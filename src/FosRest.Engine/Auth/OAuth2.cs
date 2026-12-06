@@ -8,7 +8,8 @@ internal sealed record TokenResult(string AccessToken, DateTimeOffset? ExpiresOn
 /// <summary>OAuth2 token endpoint calls: client credentials, refresh token, and the RFC 8628 device code grant.</summary>
 internal static class OAuth2
 {
-    public static Dictionary<string, string> GrantForm(AuthScheme scheme, string clientId, string? clientSecret, string? scope, string? refreshToken)
+    public static Dictionary<string, string> GrantForm(
+        AuthScheme scheme, string clientId, string? clientSecret, string? scope, string? refreshToken, string? username = null, string? password = null)
     {
         var form = new Dictionary<string, string>
         {
@@ -16,6 +17,7 @@ internal static class OAuth2
             {
                 AuthScheme.OAuth2ClientCredentials => "client_credentials",
                 AuthScheme.OAuth2RefreshToken => "refresh_token",
+                AuthScheme.OAuth2Password => "password",
                 _ => throw new ArgumentOutOfRangeException(nameof(scheme), scheme, "Not an OAuth2 token grant."),
             },
             ["client_id"] = clientId,
@@ -26,13 +28,21 @@ internal static class OAuth2
             if (string.IsNullOrEmpty(refreshToken)) throw new ArgumentException("A refresh token is required for the refresh_token grant.", nameof(refreshToken));
             form["refresh_token"] = refreshToken;
         }
+        if (scheme == AuthScheme.OAuth2Password)
+        {
+            if (string.IsNullOrEmpty(username) || password is null) throw new ArgumentException("A username and password are required for the password grant.");
+            form["username"] = username;
+            form["password"] = password;
+        }
         if (!string.IsNullOrEmpty(scope)) form["scope"] = scope;
         return form;
     }
 
-    public static async Task<TokenResult> ExchangeAsync(HttpClient http, string tokenUrl, Dictionary<string, string> form, TimeProvider time, CancellationToken ct)
+    /// <param name="json">Send the fields as a JSON object rather than a form (<see cref="EngineConfig.TokenRequestJson"/>).</param>
+    public static async Task<TokenResult> ExchangeAsync(
+        HttpClient http, string tokenUrl, Dictionary<string, string> form, TimeProvider time, CancellationToken ct, bool json = false)
     {
-        var (ok, body, raw) = await PostFormAsync(http, tokenUrl, form, ct).ConfigureAwait(false);
+        var (ok, body, raw) = await PostFormAsync(http, tokenUrl, form, ct, json).ConfigureAwait(false);
         var error = JsonPaths.ToScalarString(body?["error"]);
         if (!ok || !string.IsNullOrEmpty(error))
             throw new FosRestAuthException(
@@ -99,9 +109,11 @@ internal static class OAuth2
     }
 
     private static async Task<(bool Ok, JsonObject? Body, string Raw)> PostFormAsync(
-        HttpClient http, string url, Dictionary<string, string> form, CancellationToken ct)
+        HttpClient http, string url, Dictionary<string, string> form, CancellationToken ct, bool json = false)
     {
-        using var content = new FormUrlEncodedContent(form);
+        using HttpContent content = json
+            ? new StringContent(new JsonObject(form.Select(f => KeyValuePair.Create(f.Key, (JsonNode?)f.Value))).ToJsonString(), System.Text.Encoding.UTF8, "application/json")
+            : new FormUrlEncodedContent(form);
         HttpResponseMessage response;
         try
         {

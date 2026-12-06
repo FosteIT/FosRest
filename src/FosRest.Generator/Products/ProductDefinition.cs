@@ -159,6 +159,8 @@ public enum SingularRule
 {
     English,
     Naive,
+    /// <summary>Names as the path has them, for APIs whose paths aren't collections (FortiOS's monitor: /system/os/reboot).</summary>
+    None,
 }
 
 public enum ServerUrlMode

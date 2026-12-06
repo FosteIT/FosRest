@@ -369,12 +369,12 @@ public static partial class ProductDrafter
     private static Candidate Make(SourceDefinition source, JsonObject document, string label, string engine, string rawService, string service, string? tag,
         string? itemPath, string listPath, string? idParam, string? apiVersion)
     {
-        var english = source.Singular == SingularRule.English;
+        var english = source.Singular;
         var nested = source.NestedResources;
         // Nested paths are named by their literal segments: /incidents/id/{id}/actions is Incident + Action.
         var names = nested ? PathShape.NameSegments(listPath) : null;
         var resource = names is { Count: > 0 } ? names[^1] : listPath.TrimEnd('/').Split('/')[^1];
-        var singular = Naming.PascalCase(Naming.Singular(resource, english));
+        var singular = Naming.PascalCase(Singular(resource, english));
         string Expand(string template) => template
             .Replace("{Engine}", engine).Replace("{Service}", service).Replace("{Tag}", tag ?? "Misc")
             .Replace("{Parent}", names is null ? ParentToken(listPath, singular, english) : Parents([.. PathShape.ParentNames(listPath), resource], singular, english))
@@ -412,9 +412,12 @@ public static partial class ProductDrafter
     /// Every name segment before the last, singular and PascalCase - <c>{Path}</c> (all of them) and nested
     /// <c>{Parent}</c> (the one before) - leaving out a segment the noun already starts with.
     /// </summary>
-    private static string Parents(IReadOnlyList<string> names, string singular, bool english)
+    private static string Singular(string name, SingularRule rule) =>
+        rule == SingularRule.None ? name : Naming.Singular(name, rule == SingularRule.English);
+
+    private static string Parents(IReadOnlyList<string> names, string singular, SingularRule english)
     {
-        var parents = names.Take(names.Count - 1).Select(n => Naming.PascalCase(Naming.Singular(n, english))).ToList();
+        var parents = names.Take(names.Count - 1).Select(n => Naming.PascalCase(Singular(n, english))).ToList();
         // A whole word only: ChangeStatus under changes drops Change, Operatorgroup under operators keeps Operator.
         if (parents.Count > 0 && singular.StartsWith(parents[^1], StringComparison.OrdinalIgnoreCase)
             && (singular.Length == parents[^1].Length || char.IsUpper(singular[parents[^1].Length])))
@@ -422,13 +425,13 @@ public static partial class ProductDrafter
         return string.Concat(parents);
     }
 
-    private static string ParentToken(string listPath, string singular, bool english)
+    private static string ParentToken(string listPath, string singular, SingularRule english)
     {
         // Placeholders, version segments (/reporting/1.0.0/roles) and punctuation (/dataset/-/groups) aren't names.
         var segments = listPath.Split('/', StringSplitOptions.RemoveEmptyEntries)
             .Where(s => !s.StartsWith('{') && !System.Text.RegularExpressions.Regex.IsMatch(s, @"^v?\d+([._-]\d+)*$") && s.Any(char.IsLetterOrDigit)).ToList();
         if (segments.Count < 2) return "";
-        var parent = Naming.PascalCase(Naming.Singular(segments[^2], english));
+        var parent = Naming.PascalCase(Singular(segments[^2], english));
         return singular.StartsWith(parent, StringComparison.OrdinalIgnoreCase) ? "" : parent;
     }
 
@@ -447,7 +450,7 @@ public static partial class ProductDrafter
     /// A noun from the spec's own operationIds, unique by construction: the item path's get/put/delete operationId
     /// without its verb, or the list path's get/post operationId singularized.
     /// </summary>
-    private static string? OperationIdNoun(JsonObject document, string engine, string? itemPath, string listPath, bool english)
+    private static string? OperationIdNoun(JsonObject document, string engine, string? itemPath, string listPath, SingularRule english)
     {
         var paths = document.Obj("paths");
         static string Strip(string id, string verbs) => System.Text.RegularExpressions.Regex.Replace(id, $"^({verbs})", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -460,7 +463,7 @@ public static partial class ProductDrafter
         }
         foreach (var verb in new[] { "get", "post" })
         {
-            if (paths.Prop(listPath).Prop(verb).Str("operationId") is { Length: > 0 } id) return engine + Naming.Singular(Strip(id, "get|create"), english);
+            if (paths.Prop(listPath).Prop(verb).Str("operationId") is { Length: > 0 } id) return engine + Singular(Strip(id, "get|create"), english);
         }
         return null;
     }

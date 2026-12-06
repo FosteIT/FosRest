@@ -50,6 +50,8 @@ public sealed class RegisterFosRestEngineCommand : PSCmdlet
     [Parameter(ParameterSetName = ByParameters)] [AllowEmptyCollection] public string[] ItemsPaths { get; set; } = ["value"];
     /// <inheritdoc cref="EngineConfig.ResultPath"/>
     [Parameter(ParameterSetName = ByParameters)] public string[] ResultPath { get; set; } = [];
+    /// <inheritdoc cref="EngineConfig.SingleResultInArray"/>
+    [Parameter(ParameterSetName = ByParameters)] public SwitchParameter SingleResultInArray { get; set; }
     /// <inheritdoc cref="EngineConfig.PageParamName"/>
     [Parameter(ParameterSetName = ByParameters)] public string? PageParamName { get; set; }
     /// <inheritdoc cref="EngineConfig.PageStartValue"/>
@@ -82,6 +84,8 @@ public sealed class RegisterFosRestEngineCommand : PSCmdlet
     [Parameter(ParameterSetName = ByParameters)] public AuthScheme AuthScheme { get; set; }
     /// <inheritdoc cref="EngineConfig.TokenUrl"/>
     [Parameter(ParameterSetName = ByParameters)] public string? TokenUrl { get; set; }
+    /// <inheritdoc cref="EngineConfig.TokenRequestJson"/>
+    [Parameter(ParameterSetName = ByParameters)] public SwitchParameter TokenRequestJson { get; set; }
     /// <inheritdoc cref="EngineConfig.DefaultScope"/>
     [Parameter(ParameterSetName = ByParameters)] public string? DefaultScope { get; set; }
     /// <inheritdoc cref="EngineConfig.AuthPluginName"/>
@@ -109,6 +113,7 @@ public sealed class RegisterFosRestEngineCommand : PSCmdlet
             NextLinkHeaderName = NextLinkHeaderName,
             ItemsPaths = ItemsPaths,
             ResultPath = ResultPath,
+            SingleResultInArray = SingleResultInArray,
             PageParamName = PageParamName,
             PageStartValue = PageStartValue,
             PageValuePath = PageValuePath,
@@ -125,6 +130,7 @@ public sealed class RegisterFosRestEngineCommand : PSCmdlet
             SkipCertificateCheck = SkipCertificateCheck,
             AuthScheme = AuthScheme,
             TokenUrl = TokenUrl,
+            TokenRequestJson = TokenRequestJson,
             DefaultScope = DefaultScope,
             AuthPluginName = AuthPluginName,
             SuppressAuthHeader = SuppressAuthHeader,

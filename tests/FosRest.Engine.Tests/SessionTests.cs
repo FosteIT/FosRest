@@ -64,6 +64,49 @@ public class SessionTests
     }
 
     [Fact]
+    public async Task Password_grant_as_json_then_refreshes_with_the_refresh_token()
+    {
+        // FortiCloud's IAM: { username, password, client_id, grant_type } as JSON, a refresh token back.
+        var http = new FakeHttp(r => r.Uri.Host == "iam.test"
+            ? FakeHttp.Json($$"""{"access_token":"a{{r.Body!.Length}}","refresh_token":"r","expires_in":30}""")
+            : FakeHttp.Json("{}"));
+        var ctx = FakeHttp.Context(http);
+        ctx.Engines.Register(new EngineConfig
+        {
+            Name = "Cloud", BaseUrl = "https://api.test", AuthScheme = AuthScheme.OAuth2Password, TokenUrl = "https://iam.test/oauth/token/", TokenRequestJson = true,
+        });
+
+        var session = await ctx.Sessions.ConnectAsync("Cloud", new ConnectOptions { Username = "api-user", Password = "pw", ClientId = "fortiztp" });
+        await ctx.Sessions.GetAccessTokenAsync("Cloud");
+
+        Assert.Equal(AuthScheme.OAuth2RefreshToken, session.AuthScheme);
+        var login = System.Text.Json.Nodes.JsonNode.Parse(http.Requests[0].Body!)!;
+        Assert.Equal("password", (string?)login["grant_type"]);
+        Assert.Equal("api-user", (string?)login["username"]);
+        Assert.Equal("pw", (string?)login["password"]);
+        Assert.Equal("fortiztp", (string?)login["client_id"]);
+        Assert.StartsWith("application/json", http.Requests[0].ContentType);
+        var refresh = System.Text.Json.Nodes.JsonNode.Parse(http.Requests[1].Body!)!;
+        Assert.Equal("refresh_token", (string?)refresh["grant_type"]);
+        Assert.Null(refresh["password"]);
+    }
+
+    [Fact]
+    public async Task Password_grant_without_a_refresh_token_signs_in_again()
+    {
+        var http = new FakeHttp(r => r.Uri.Host == "iam.test" ? FakeHttp.Json("""{"access_token":"a","expires_in":30}""") : FakeHttp.Json("{}"));
+        var ctx = FakeHttp.Context(http);
+        ctx.Engines.Register(new EngineConfig { Name = "Cloud", BaseUrl = "https://api.test", AuthScheme = AuthScheme.OAuth2Password, TokenUrl = "https://iam.test/token" });
+
+        var session = await ctx.Sessions.ConnectAsync("Cloud", new ConnectOptions { Username = "u", Password = "p", ClientId = "c" });
+        await ctx.Sessions.GetAccessTokenAsync("Cloud");
+
+        Assert.Equal(AuthScheme.OAuth2Password, session.AuthScheme);
+        Assert.Equal(["password", "password"], http.Requests.Select(r => Form(r, "grant_type")));
+        Assert.Equal("p", Form(http.Requests[1], "password"));
+    }
+
+    [Fact]
     public async Task Missing_refresh_token_falls_back_to_device_code_only_when_scheme_was_not_explicit()
     {
         var polls = 0;

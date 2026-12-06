@@ -38,6 +38,7 @@
             <command:parameterValue required="false" variableLength="false">OAuth2RefreshToken</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">OAuth2DeviceCode</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">Custom</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">OAuth2Password</command:parameterValue>
           </command:parameterValueGroup>
           <dev:type>
             <maml:name>AuthScheme</maml:name>
@@ -114,7 +115,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Username</maml:name>
           <maml:description>
-            <maml:para>Basic auth username. Prefer -Credential.</maml:para>
+            <maml:para>Basic auth or OAuth2Password username. Prefer -Credential.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -124,7 +125,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Password</maml:name>
           <maml:description>
-            <maml:para>Basic auth password. Prefer -Credential.</maml:para>
+            <maml:para>Basic auth or OAuth2Password password. Prefer -Credential.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -134,7 +135,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Credential</maml:name>
           <maml:description>
-            <maml:para>Basic auth username and password.</maml:para>
+            <maml:para>Basic auth or OAuth2Password username and password.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">PSCredential</command:parameterValue>
           <dev:type>
@@ -297,7 +298,7 @@
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>Username</maml:name>
         <maml:description>
-          <maml:para>Basic auth username. Prefer -Credential.</maml:para>
+          <maml:para>Basic auth or OAuth2Password username. Prefer -Credential.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
@@ -307,7 +308,7 @@
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>Password</maml:name>
         <maml:description>
-          <maml:para>Basic auth password. Prefer -Credential.</maml:para>
+          <maml:para>Basic auth or OAuth2Password password. Prefer -Credential.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
@@ -317,7 +318,7 @@
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>Credential</maml:name>
         <maml:description>
-          <maml:para>Basic auth username and password.</maml:para>
+          <maml:para>Basic auth or OAuth2Password username and password.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">PSCredential</command:parameterValue>
         <dev:type>
@@ -492,7 +493,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Username</maml:name>
           <maml:description>
-            <maml:para>Basic auth username. Prefer -Credential.</maml:para>
+            <maml:para>Basic auth or OAuth2Password username. Prefer -Credential.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -502,7 +503,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Password</maml:name>
           <maml:description>
-            <maml:para>Basic auth password. Prefer -Credential.</maml:para>
+            <maml:para>Basic auth or OAuth2Password password. Prefer -Credential.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -512,7 +513,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Credential</maml:name>
           <maml:description>
-            <maml:para>Basic auth username and password.</maml:para>
+            <maml:para>Basic auth or OAuth2Password username and password.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">PSCredential</command:parameterValue>
           <dev:type>
@@ -620,7 +621,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Username</maml:name>
           <maml:description>
-            <maml:para>Basic auth username. Prefer -Credential.</maml:para>
+            <maml:para>Basic auth or OAuth2Password username. Prefer -Credential.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -630,7 +631,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Password</maml:name>
           <maml:description>
-            <maml:para>Basic auth password. Prefer -Credential.</maml:para>
+            <maml:para>Basic auth or OAuth2Password password. Prefer -Credential.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -640,7 +641,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Credential</maml:name>
           <maml:description>
-            <maml:para>Basic auth username and password.</maml:para>
+            <maml:para>Basic auth or OAuth2Password username and password.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">PSCredential</command:parameterValue>
           <dev:type>
@@ -743,7 +744,7 @@
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>Username</maml:name>
         <maml:description>
-          <maml:para>Basic auth username. Prefer -Credential.</maml:para>
+          <maml:para>Basic auth or OAuth2Password username. Prefer -Credential.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
@@ -753,7 +754,7 @@
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>Password</maml:name>
         <maml:description>
-          <maml:para>Basic auth password. Prefer -Credential.</maml:para>
+          <maml:para>Basic auth or OAuth2Password password. Prefer -Credential.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
@@ -763,7 +764,7 @@
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>Credential</maml:name>
         <maml:description>
-          <maml:para>Basic auth username and password.</maml:para>
+          <maml:para>Basic auth or OAuth2Password username and password.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">PSCredential</command:parameterValue>
         <dev:type>
@@ -2089,6 +2090,15 @@
           </dev:type>
         </command:parameter>
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>SingleResultInArray</maml:name>
+          <maml:description>
+            <maml:para>A get by id answers with an array holding the one item (FortiOS's results: [ {...} ]): the first item is the resource. Writes and actions are returned as they come.</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>SwitchParameter</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>PageParamName</maml:name>
           <maml:description>
             <maml:para>Turns on computed paging: the query parameter set on every request (Cloudflare's page).</maml:para>
@@ -2247,6 +2257,7 @@
             <command:parameterValue required="false" variableLength="false">OAuth2RefreshToken</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">OAuth2DeviceCode</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">Custom</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">OAuth2Password</command:parameterValue>
           </command:parameterValueGroup>
           <dev:type>
             <maml:name>AuthScheme</maml:name>
@@ -2260,6 +2271,15 @@
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
             <maml:name>String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>TokenRequestJson</maml:name>
+          <maml:description>
+            <maml:para>Token requests send their fields as a JSON object rather than a form (FortiCloud's IAM).</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>SwitchParameter</maml:name>
           </dev:type>
         </command:parameter>
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
@@ -2466,6 +2486,16 @@
         </dev:type>
       </command:parameter>
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>SingleResultInArray</maml:name>
+        <maml:description>
+          <maml:para>A get by id answers with an array holding the one item (FortiOS's results: [ {...} ]): the first item is the resource. Writes and actions are returned as they come.</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
+        <dev:type>
+          <maml:name>SwitchParameter</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>PageParamName</maml:name>
         <maml:description>
           <maml:para>Turns on computed paging: the query parameter set on every request (Cloudflare's page).</maml:para>
@@ -2623,6 +2653,16 @@
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
           <maml:name>String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>TokenRequestJson</maml:name>
+        <maml:description>
+          <maml:para>Token requests send their fields as a JSON object rather than a form (FortiCloud's IAM).</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
+        <dev:type>
+          <maml:name>SwitchParameter</maml:name>
         </dev:type>
       </command:parameter>
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">

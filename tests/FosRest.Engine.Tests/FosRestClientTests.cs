@@ -214,6 +214,20 @@ public class FosRestClientTests
     }
 
     [Fact]
+    public async Task A_get_by_id_answered_with_a_list_of_one_returns_the_item()
+    {
+        // FortiOS: { results: [ {...} ] } for a get by id, and a write's answer as it comes.
+        var (_, ctx) = await Connected(Engine(e => e with { ItemsPaths = ["results"], ResultPath = ["results"], SingleResultInArray = true }),
+            r => FakeHttp.Json(r.Method == HttpMethod.Get
+                ? """{"http_method":"GET","results":[{"name":"web"}],"status":"success"}"""
+                : """{"http_method":"POST","results":[{"a":1},{"a":2}],"status":"success"}"""));
+
+        Assert.Equal("web", (string)(await ctx.Client.SendAsync(Get("/api/v2/cmdb/firewall/address/web")))!["name"]!);
+        Assert.Equal(2, ((System.Text.Json.Nodes.JsonArray)(await ctx.Client.SendAsync(new FosRestRequest { Engine = "Test", Resource = "/x", Method = HttpMethod.Post }))!).Count);
+        Assert.Equal(["web"], (await ctx.Client.ListAsync(Get("/api/v2/cmdb/firewall/address"))).Select(a => (string)a!["name"]!));
+    }
+
+    [Fact]
     public async Task Single_item_page_stays_a_list_item()
     {
         var (_, ctx) = await Connected(Engine(), _ => FakeHttp.Json("""{"value":[{"id":1}]}"""));

@@ -216,6 +216,20 @@ public class SpecQueryTests
         Assert.Equal(expected, string.Join(",", PathShape.ParameterNames(path, trailing).Select(kv => $"{kv.Key}={kv.Value}")));
 
     [Fact]
+    public void Parameter_lists_written_as_numbered_objects_are_read_as_arrays()
+    {
+        // FortiOS's specs: "parameters": { "0": {...}, "1": {...}, "3": {...} }.
+        var doc = (System.Text.Json.Nodes.JsonObject)SpecLoader.ParseJson("""
+            { "paths": { "/a": { "get": { "parameters": { "1": { "name": "count", "in": "query" }, "0": { "name": "start", "in": "query" }, "3": { "name": "vdom", "in": "query" },
+                                                           "4": { "name": "count", "in": "query", "description": "again" } } },
+                                 "parameters": [ { "name": "keep" } ] } } }
+            """)!;
+        SpecLoader.RepairParameterLists(doc);
+        Assert.Equal(["start", "count", "vdom"], doc["paths"]!["/a"]!["get"]!["parameters"]!.AsArray().Select(p => (string)p!["name"]!));
+        Assert.Equal("keep", (string)doc["paths"]!["/a"]!["parameters"]![0]!["name"]!);
+    }
+
+    [Fact]
     public void Punctuation_segments_name_nothing()
     {
         // Cloudflare's /dataset/-/groups: no "-" in the noun.

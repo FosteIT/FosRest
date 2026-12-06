@@ -168,7 +168,11 @@ public sealed class FosRestClient
     {
         var call = await PrepareAsync(request, host, ct).ConfigureAwait(false);
         var response = await SendOnceAsync(call, call.Uri, ct).ConfigureAwait(false);
-        return Result(response.Body, call.Config);
+        var result = Result(response.Body, call.Config);
+        // A get by id answered with a list of the one item (FortiOS's results: [ {...} ]).
+        return call.Config.SingleResultInArray && request.Method == HttpMethod.Get && result is JsonArray array
+            ? (array.Count > 0 ? array[0] : null)
+            : result;
     }
 
     /// <summary>The resource in a single response: what's at <see cref="EngineConfig.ResultPath"/>, else the body.</summary>

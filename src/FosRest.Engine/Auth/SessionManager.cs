@@ -59,8 +59,8 @@ public sealed class SessionManager
             case AuthScheme.OAuth2ClientCredentials:
                 if (r.TokenUrl is null || string.IsNullOrEmpty(options.ClientId) || string.IsNullOrEmpty(options.ClientSecret))
                     throw new ArgumentException("A token URL, client ID and client secret are required for auth scheme 'OAuth2ClientCredentials'.");
-                FillOAuth2(session, r, options);
-                Apply(session, await OAuth2.ExchangeAsync(http, r.TokenUrl, GrantForm(session), _context.Time, ct).ConfigureAwait(false));
+                FillOAuth2(session, r, options, config);
+                Apply(session, await Exchange(http, session, ct).ConfigureAwait(false));
                 break;
 
             case AuthScheme.OAuth2RefreshToken:
@@ -68,9 +68,25 @@ public sealed class SessionManager
                     throw new ArgumentException(
                         "A token URL, client ID and refresh token are required for auth scheme 'OAuth2RefreshToken' (a client secret only for a " +
                         "confidential app registration). No refresh token yet? Use auth scheme 'OAuth2DeviceCode' to obtain one interactively.");
-                FillOAuth2(session, r, options);
+                FillOAuth2(session, r, options, config);
                 session.RefreshToken = options.RefreshToken;
-                Apply(session, await OAuth2.ExchangeAsync(http, r.TokenUrl, GrantForm(session), _context.Time, ct).ConfigureAwait(false));
+                Apply(session, await Exchange(http, session, ct).ConfigureAwait(false));
+                break;
+
+            case AuthScheme.OAuth2Password:
+                if (r.TokenUrl is null || string.IsNullOrEmpty(options.ClientId) || string.IsNullOrEmpty(options.Username) || options.Password is null)
+                    throw new ArgumentException("A token URL, client ID, username and password are required for auth scheme 'OAuth2Password'.");
+                FillOAuth2(session, r, options, config);
+                session.Username = options.Username;
+                session.Password = options.Password;
+                Apply(session, await Exchange(http, session, ct).ConfigureAwait(false));
+                // With a refresh token, refresh with it rather than sending the password again.
+                if (!string.IsNullOrEmpty(session.RefreshToken))
+                {
+                    session.AuthScheme = AuthScheme.OAuth2RefreshToken;
+                    session.Username = null;
+                    session.Password = null;
+                }
                 break;
 
             case AuthScheme.OAuth2DeviceCode:
@@ -86,7 +102,7 @@ public sealed class SessionManager
                         $"Device code sign-in for engine '{config.Name}' returned no refresh token - the app registration may not have the 'offline_access' scope granted.");
                 // From here on it is an ordinary refresh-token session.
                 session.AuthScheme = AuthScheme.OAuth2RefreshToken;
-                FillOAuth2(session, r, options);
+                FillOAuth2(session, r, options, config);
                 Apply(session, token);
                 break;
 
@@ -216,24 +232,24 @@ public sealed class SessionManager
                 if (string.IsNullOrEmpty(options.Username) || options.Password is null)
                     throw new ArgumentException("A username and password are required for auth scheme 'Basic'.");
                 return EncodeBasic(options.Username, options.Password);
-            case AuthScheme.OAuth2ClientCredentials or AuthScheme.OAuth2RefreshToken:
+            case AuthScheme.OAuth2ClientCredentials or AuthScheme.OAuth2RefreshToken or AuthScheme.OAuth2Password:
                 if (r.TokenUrl is null || string.IsNullOrEmpty(options.ClientId))
                     throw new ArgumentException($"A token URL and client ID are required for auth scheme '{r.Scheme}'.");
                 if (r.Scheme == AuthScheme.OAuth2ClientCredentials && string.IsNullOrEmpty(options.ClientSecret))
                     throw new ArgumentException("A client secret is required for auth scheme 'OAuth2ClientCredentials'.");
                 if (r.Scheme == AuthScheme.OAuth2RefreshToken && string.IsNullOrEmpty(options.RefreshToken))
                     throw new ArgumentException("A refresh token is required for auth scheme 'OAuth2RefreshToken'.");
-                var form = OAuth2.GrantForm(r.Scheme, options.ClientId, options.ClientSecret, r.Scope, options.RefreshToken);
+                var form = OAuth2.GrantForm(r.Scheme, options.ClientId, options.ClientSecret, r.Scope, options.RefreshToken, options.Username, options.Password);
                 var http = _context.GetHttpClient(config?.SkipCertificateCheck ?? false);
-                return (await OAuth2.ExchangeAsync(http, r.TokenUrl, form, _context.Time, ct).ConfigureAwait(false)).AccessToken;
+                return (await OAuth2.ExchangeAsync(http, r.TokenUrl, form, _context.Time, ct, config?.TokenRequestJson ?? false).ConfigureAwait(false)).AccessToken;
             default:
-                throw new ArgumentException($"Auth scheme '{r.Scheme}' cannot be acquired as a one-off token; use ApiKey, Basic, OAuth2ClientCredentials or OAuth2RefreshToken.");
+                throw new ArgumentException($"Auth scheme '{r.Scheme}' cannot be acquired as a one-off token; use ApiKey, Basic, OAuth2ClientCredentials, OAuth2RefreshToken or OAuth2Password.");
         }
     }
 
     private bool NeedsRefresh(Session session) =>
         session.ExpiresOn is { } expires
-        && session.AuthScheme is AuthScheme.OAuth2ClientCredentials or AuthScheme.OAuth2RefreshToken or AuthScheme.Custom
+        && session.AuthScheme is AuthScheme.OAuth2ClientCredentials or AuthScheme.OAuth2RefreshToken or AuthScheme.OAuth2Password or AuthScheme.Custom
         && expires <= _context.Time.GetUtcNow() + RefreshMargin;
 
     private async Task RefreshAsync(Session session, IFosRestHost host, CancellationToken ct)
@@ -255,7 +271,7 @@ public sealed class SessionManager
         var http = _context.GetHttpClient(session.SkipCertificateCheck || (_context.Engines.TryGet(session.Engine, out var c) && c.SkipCertificateCheck));
         try
         {
-            Apply(session, await OAuth2.ExchangeAsync(http, session.TokenUrl!, GrantForm(session), _context.Time, ct).ConfigureAwait(false));
+            Apply(session, await Exchange(http, session, ct).ConfigureAwait(false));
         }
         catch (FosRestAuthException ex)
         {
@@ -264,12 +280,14 @@ public sealed class SessionManager
         }
     }
 
-    private static Dictionary<string, string> GrantForm(Session s) =>
-        OAuth2.GrantForm(s.AuthScheme, s.ClientId!, s.ClientSecret, s.Scope, s.RefreshToken);
+    private Task<TokenResult> Exchange(HttpClient http, Session s, CancellationToken ct) =>
+        OAuth2.ExchangeAsync(http, s.TokenUrl!, OAuth2.GrantForm(s.AuthScheme, s.ClientId!, s.ClientSecret, s.Scope, s.RefreshToken, s.Username, s.Password),
+            _context.Time, ct, s.TokenRequestJson);
 
-    private static void FillOAuth2(Session session, Resolved r, ConnectOptions options)
+    private static void FillOAuth2(Session session, Resolved r, ConnectOptions options, EngineConfig config)
     {
         session.TokenUrl = r.TokenUrl;
+        session.TokenRequestJson = config.TokenRequestJson;
         session.ClientId = options.ClientId;
         session.ClientSecret = options.ClientSecret;
         session.Scope = r.Scope;
@@ -323,6 +341,10 @@ public sealed class SessionManager
         public string? ClientId { get; set; }
         public string? ClientSecret { get; set; }
         public string? Scope { get; set; }
+        public bool TokenRequestJson { get; set; }
+        /// <summary>The password grant's, kept to sign in again when no refresh token came back.</summary>
+        public string? Username { get; set; }
+        public string? Password { get; set; }
         public string? AuthPluginName { get; set; }
         public string? BaseUrl { get; init; }
         public bool SkipCertificateCheck { get; init; }
