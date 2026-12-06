@@ -71,7 +71,7 @@ public static partial class ProductDrafter
     /// Update for Set, then the source's collision noun and path noun.
     /// </summary>
     private static List<ResourceConfig> DraftOperations(ProductDefinition product, IReadOnlyList<SpecFile> specs, IReadOnlyDictionary<Candidate, ResourceConfig> drafted,
-        DraftOptions options, DraftResult result)
+        DraftOptions options, DraftResult result, List<ModelSource> modelSources)
     {
         var log = options.Log;
         var configs = new List<ResourceConfig>();
@@ -200,6 +200,7 @@ public static partial class ProductDrafter
                     config.DocsUrl ??= source.DocsUrl?.Replace("{Service}", Uri.EscapeDataString(spec.RawService), StringComparison.Ordinal);
                     taken[Key(module, verb, noun)] = names;
                     configs.Add(config);
+                    if (source.Models) modelSources.Add(new ModelSource(config, document, spec.Label, spec.Service, [("Operation", op, false)]));
                 }
                 catch (Exception ex) when (ex is InvalidDataException or ArgumentException or InvalidOperationException)
                 {

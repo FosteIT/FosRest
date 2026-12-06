@@ -21,7 +21,8 @@ public sealed class GenerateResult
 public static class ModuleGenerator
 {
     /// <summary>Writes every module's projects under <paramref name="outDir"/>/src. Unchanged files are left untouched, so builds stay incremental.</summary>
-    public static GenerateResult Generate(ProductDefinition product, IReadOnlyDictionary<string, List<ResourceConfig>> modules, string outDir, EngineReferenceMode engine)
+    public static GenerateResult Generate(ProductDefinition product, IReadOnlyDictionary<string, List<ResourceConfig>> modules, string outDir, EngineReferenceMode engine,
+        IReadOnlyDictionary<string, List<ModelConfig>>? models = null)
     {
         var result = new GenerateResult();
         var src = Path.Combine(outDir, "src");
@@ -43,7 +44,7 @@ public static class ModuleGenerator
         foreach (var (moduleName, configs) in modules)
         {
             if (configs.Count == 0) continue;
-            var m = ModuleModel.Create(product, moduleName, configs);
+            var m = ModuleModel.Create(product, moduleName, configs, models?.GetValueOrDefault(moduleName));
             result.Modules.Add(m);
 
             var clientDir = Path.Combine(src, m.ModuleName, m.ClientProject);
@@ -60,6 +61,11 @@ public static class ModuleGenerator
                 Write(Path.Combine(psDir, area, Naming.Identifier(r.Config.Noun) + ".Commands.cs"), CmdletEmitter.Resource(m, r));
             }
             if (m.Operations.Count > 0) Write(Path.Combine(clientDir, m.OperationsClass + ".cs"), ClientEmitter.OperationsRoot(m));
+            if (m.Models.Count > 0)
+            {
+                Write(Path.Combine(clientDir, "Models", m.JsonContextClass + ".cs"), ModelEmitter.Context(m));
+                foreach (var model in m.Models) Write(Path.Combine(clientDir, "Models", model.Name + ".cs"), ModelEmitter.Model(m, model));
+            }
             foreach (var o in m.Operations)
             {
                 var area = SafeArea(o.Config.Area);

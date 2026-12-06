@@ -97,6 +97,11 @@ public sealed class SourceDefinition
     /// </summary>
     public bool OperationCmdlets { get; init; }
     /// <summary>
+    /// Typed models for the .NET client from the response schemas: <c>client.Incident.GetAsync(id)</c> returns an
+    /// <c>Incident</c>, with <c>GetJsonAsync</c> beside it for the JSON. PowerShell cmdlets are unaffected. SwaggerTopLevel only.
+    /// </summary>
+    public bool Models { get; init; }
+    /// <summary>
     /// The online documentation for cmdlets whose operations have no <c>externalDocs</c>, e.g.
     /// <c>https://developers.topdesk.com/explorer/?page={Service}</c>. <c>{Service}</c> is the spec file's name.
     /// </summary>

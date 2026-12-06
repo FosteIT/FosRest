@@ -28,6 +28,40 @@ public sealed class ModuleModel
     public required ProductDefinition Product { get; init; }
     /// <summary>What emitting skipped or renamed.</summary>
     public List<string> Warnings { get; } = [];
+    /// <summary>Typed models for the client (<see cref="ResourceConfig.Models"/>); none for a JSON-only module.</summary>
+    public IReadOnlyList<ModelConfig> Models { get; init; } = [];
+    public string ModelsNamespace => ClientNamespace + ".Models";
+    /// <summary>The System.Text.Json source-generated context for the models: <c>TOPdeskJsonContext</c>.</summary>
+    public string JsonContextClass => ProductDrafter.JsonContextName(ModuleName);
+    /// <summary>Models used as a list result (<c>list:model:X</c>), which need a <c>List&lt;X&gt;</c> type info of their own.</summary>
+    public IReadOnlySet<string> ListResults { get; private init; } = new HashSet<string>();
+
+    /// <summary>
+    /// The typed result of a client method (<see cref="ResourceConfig.Models"/> key: List, Get, New, Set, Operation), or null
+    /// when it returns JSON alone. A typed method's JSON twin is named <c>...JsonAsync</c>.
+    /// </summary>
+    public TypedResult? Result(ResourceConfig config, string key)
+    {
+        if (config.Models?.GetValueOrDefault(key) is not { } type || ModelTypes.ModelName(type) is not { } name || !_modelNames.Contains(name)) return null;
+        var model = $"global::{ModelsNamespace}.{name}";
+        var context = $"global::{ModelsNamespace}.{JsonContextClass}.Default";
+        if (type.StartsWith(ModelTypes.ListPrefix, StringComparison.Ordinal))
+            return key == "List" ? null : new TypedResult($"global::System.Collections.Generic.List<{model}>", $"{context}.{ListTypeInfo(name)}", name);
+        return new TypedResult(model, $"{context}.{TypeInfo(name)}", name);
+    }
+
+    /// <summary><c>Json</c> when the method's typed twin takes the plain name: the cmdlets call <c>GetJsonAsync</c>.</summary>
+    public string JsonInfix(ResourceConfig config, string key) => Result(config, key) is null ? "" : "Json";
+
+    /// <summary>The operation's JSON method: <c>InvokeIncidentArchiveJsonAsync</c> beside a typed one, else its own name.</summary>
+    public string JsonMethodName(OperationModel o) =>
+        Result(o.Config, "Operation") is null ? o.MethodName : o.MethodName[..^"Async".Length] + "JsonAsync";
+
+    /// <summary>The name of a model's type info on the context: <c>IncidentModel</c>, never one the generator makes for a framework type.</summary>
+    public static string TypeInfo(string model) => model + "Model";
+    public static string ListTypeInfo(string model) => "ListOf" + model;
+
+    private readonly HashSet<string> _modelNames = new(StringComparer.Ordinal);
 
     public Guid ModuleGuid => new(MD5.HashData(Encoding.UTF8.GetBytes("FosRest:" + ModuleName)));
 
@@ -39,7 +73,7 @@ public sealed class ModuleModel
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase);
 
-    public static ModuleModel Create(ProductDefinition product, string moduleName, IReadOnlyList<ResourceConfig> configs)
+    public static ModuleModel Create(ProductDefinition product, string moduleName, IReadOnlyList<ResourceConfig> configs, IReadOnlyList<ModelConfig>? models = null)
     {
         // Fos.TOPdesk: the client package shares the module's name. PS.X or a bare X: the client is {PackagePrefix}.X.
         var ownPrefix = product.PackagePrefix + ".";
@@ -105,13 +139,22 @@ public sealed class ModuleModel
             Engines = engines,
             EngineDefinitions = product.Engine.Definition is { } d && engines.Contains(d.Name, StringComparer.OrdinalIgnoreCase) ? [d] : [],
             Product = product,
+            Models = models ?? [],
+            ListResults = configs.SelectMany(c => (IEnumerable<string>?)c.Models?.Values ?? []).Where(t => t.StartsWith(ModelTypes.ListPrefix + ModelTypes.ModelPrefix, StringComparison.Ordinal))
+                .Select(t => ModelTypes.ModelName(t)!).ToHashSet(StringComparer.Ordinal),
         };
+        model._modelNames.UnionWith(model.Models.Select(x => x.Name));
         model.Warnings.AddRange(warnings);
+        foreach (var missing in configs.SelectMany(c => (IEnumerable<string>?)c.Models?.Values ?? []).Select(ModelTypes.ModelName).OfType<string>().Distinct().Where(n => !model._modelNames.Contains(n)))
+            model.Warnings.Add($"{moduleName}: model '{missing}' isn't in the module's models; its methods return JSON.");
         foreach (var e in engines.Where(e => !FosRest.Engine.BuiltInEngines.IsBuiltIn(e) && !model.EngineDefinitions.Any(d => string.Equals(d.Name, e, StringComparison.OrdinalIgnoreCase))))
             model.Warnings.Add($"{moduleName}: engine '{e}' is neither built in nor defined by the product; register it before using the module.");
         return model;
     }
 }
+
+/// <summary>A client method's typed result: the C# type, the expression for its JSON type info, and the model.</summary>
+public sealed record TypedResult(string Type, string TypeInfo, string Model);
 
 /// <summary>One resource's generated members: operations class, body class, and the parameters of each call.</summary>
 public sealed class ResourceModel

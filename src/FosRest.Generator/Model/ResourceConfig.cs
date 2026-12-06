@@ -47,6 +47,13 @@ public sealed class ResourceConfig
     /// <summary>The spec's own words for each operation (summary, then description), keyed List, Get, New, Set, Remove - for help text.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, string>? Docs { get; set; }
+    /// <summary>
+    /// The typed result of each operation, keyed List (an item), Get, New, Set and Operation: <c>model:Incident</c> or
+    /// <c>list:model:Incident</c> (<see cref="ModelTypes"/>). The client then returns models, with the JSON as it came from
+    /// <c>...JsonAsync</c> methods beside them. Null: JSON only.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? Models { get; set; }
     /// <summary>The spec's documentation link for the resource, if it gives one.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? DocsUrl { get; set; }

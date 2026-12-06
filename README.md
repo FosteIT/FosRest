@@ -65,6 +65,14 @@ Changes from the PowerShell engine:
   can still be built with its writes into another folder.
 - File uploads: a request body can be a `FosRestMultipartBody` of fields and `FosRestFile`s (bytes, a stream, or a path read
   when sent); generated upload cmdlets take file paths.
+- Typed models: with `"models": true` on a Swagger source, the .NET client returns classes drafted from the answers'
+  schemas - `client.Incident.GetAsync(id)` is an `Incident`, `ListAsync()` streams them - with `GetJsonAsync`/`ListJsonAsync`
+  beside them for the JSON as sent. `$ref`'d schemas are named after their definitions, inline ones after where they sit,
+  `allOf` is flattened and `oneOf` stays JSON; every property is nullable, and what the spec doesn't describe lands in
+  `AdditionalProperties`. Reading is lenient where APIs are: numbers as strings, dates with `+0000` offsets, a number where
+  a string was promised. An answer that still doesn't fit is a `FosRestException` naming the model and the JSON path.
+  The models are a reviewable file of their own (`ResourceConfig/Models/<Module>.json`); serialization is source-generated,
+  so trimmed and AOT apps work. Cmdlets are unaffected - they show the JSON as PowerShell objects.
 - `Get-Help` works for every cmdlet through a MAML help file (`en-US/<assembly>.dll-Help.xml`), written from the cmdlets' attributes and doc comments by `fosrest help-file`: for generated modules on every build, for FosRest.Engine by `tools/Update-EngineHelp.ps1` (a test fails while it is out of date).
 
 ## How it works

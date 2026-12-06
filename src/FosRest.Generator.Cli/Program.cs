@@ -73,7 +73,7 @@ internal static class Program
                 case "build":
                 {
                     var drafted = await DraftAsync(product, productDir, outDir, options, log);
-                    return GenerateAndBuild(product, Filter(drafted.Modules, options), outDir, options);
+                    return GenerateAndBuild(product, Filter(drafted.Modules, options), drafted.Models, outDir, options);
                 }
                 case "generate":
                 {
@@ -82,7 +82,10 @@ internal static class Program
                         .SelectMany(ResourceConfig.Load)
                         .GroupBy(c => c.Module, StringComparer.OrdinalIgnoreCase)
                         .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
-                    return GenerateAndBuild(product, Filter(modules, options), outDir, options);
+                    // Models/{Module}.json beside the configs, where drafting saved them (the *.json above doesn't reach in).
+                    var models = modules.Keys.Where(m => File.Exists(ModelConfig.PathFor(configDir, m)))
+                        .ToDictionary(m => m, m => ModelConfig.Load(ModelConfig.PathFor(configDir, m)), StringComparer.OrdinalIgnoreCase);
+                    return GenerateAndBuild(product, Filter(modules, options), models, outDir, options);
                 }
                 default:
                     Console.Error.WriteLine($"Unknown command '{args[0]}'.\n\n{Usage}");
@@ -101,7 +104,7 @@ internal static class Program
             modules.Where(kv => options.Only is null || options.Only.Contains(kv.Key, StringComparer.OrdinalIgnoreCase)).ToDictionary(kv => kv.Key, kv => kv.Value),
             StringComparer.OrdinalIgnoreCase);
 
-    private static int GenerateAndBuild(ProductDefinition product, IReadOnlyDictionary<string, List<ResourceConfig>> modules, string outDir, CliOptions options)
+    private static int GenerateAndBuild(ProductDefinition product, IReadOnlyDictionary<string, List<ResourceConfig>> modules, IReadOnlyDictionary<string, List<ModelConfig>> models, string outDir, CliOptions options)
     {
         var engine = EngineReference(options);
         Console.WriteLine(engine.SourceDirectory is null
@@ -109,7 +112,7 @@ internal static class Program
             : $"FosRest.Engine: project references into {engine.SourceDirectory}");
 
         var watch = Stopwatch.StartNew();
-        var generated = Emit.ModuleGenerator.Generate(product, modules, outDir, engine);
+        var generated = Emit.ModuleGenerator.Generate(product, modules, outDir, engine, models);
         foreach (var warning in generated.Warnings) Console.Error.WriteLine("WARNING: " + warning);
         var cmdlets = generated.Modules.Sum(m => m.CmdletNames.Count());
         Console.WriteLine($"Generated {generated.Modules.Count} module(s), {cmdlets} cmdlet(s), {generated.FilesWritten} file(s) changed, in {watch.Elapsed.TotalSeconds:0.0}s: {generated.SolutionPath}");
@@ -159,11 +162,14 @@ internal static class Program
         {
             if (options.Only is not null && !options.Only.Contains(module, StringComparer.OrdinalIgnoreCase)) continue;
             ResourceConfig.Save(Path.Combine(configDir, module + ".json"), configs);
+            var modelsPath = ModelConfig.PathFor(configDir, module);
+            if (result.Models.TryGetValue(module, out var models)) ModelConfig.Save(modelsPath, models);
+            else if (File.Exists(modelsPath)) File.Delete(modelsPath);
         }
 
         Console.WriteLine($"Drafted {result.Modules.Values.Sum(m => m.Count) - result.OperationCount} resource(s){(result.OperationCount > 0 ? $" and {result.OperationCount} operation(s)" : "")} in {result.Modules.Count} module(s) from {result.CandidateCount} candidate(s) " +
             $"in {watch.Elapsed.TotalSeconds:0.0}s: {result.DiscoveryFailures.Count} discovery failure(s), {result.DraftFailures.Count} draft failure(s), " +
-            $"{result.Collisions.Count} noun collision(s) resolved.");
+            $"{result.Collisions.Count} noun collision(s) resolved{(result.Models.Count > 0 ? $", {result.Models.Values.Sum(m => m.Count)} model(s)" : "")}.");
         foreach (var f in result.DiscoveryFailures.Concat(result.DraftFailures))
             Console.Error.WriteLine($"  failed: {f.Module} {f.Noun} {f.Path}: {f.Error}");
         return result;

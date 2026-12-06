@@ -1,0 +1,216 @@
+using FosRest.Engine;
+using FosRest.Generator.Drafting;
+using FosRest.Generator.Emit;
+using FosRest.Generator.Model;
+using FosRest.Generator.Products;
+
+namespace FosRest.Generator.Tests;
+
+public class ModelTests
+{
+    private const string Tickets = """
+        openapi: 3.0.0
+        servers: [ { url: "https://x.test/api" } ]
+        components:
+          schemas:
+            Base: { type: object, properties: { id: { type: string }, created: { type: string, format: date-time } } }
+            Ticket:
+              description: A ticket.
+              allOf:
+                - $ref: "#/components/schemas/Base"
+                - type: object
+                  properties:
+                    number: { type: integer, format: int32 }
+                    count: { type: integer }
+                    score: { type: number }
+                    open: { type: boolean }
+                    caller: { type: object, properties: { name: { type: string } } }
+                    tags: { type: array, items: { type: string } }
+                    labels: { type: object, additionalProperties: { type: string } }
+                    extra: { type: object }
+                    either: { oneOf: [ { type: string }, { type: integer } ] }
+                    ticket: { type: string, description: The ticket's own name. }
+                    Open: { type: string }
+                    person: { $ref: "#/components/schemas/Person" }
+                    status: { $ref: "#/components/schemas/Status" }
+                    parent: { $ref: "#/components/schemas/Ticket" }
+            Person: { type: object, properties: { id: { type: string }, name: { type: string } } }
+            Status: { type: object, properties: { id: { type: string } } }
+        paths:
+          /tickets:
+            get: { responses: { "200": { content: { application/json: { schema: { type: object, properties: { results: { type: array, items: { $ref: "#/components/schemas/Ticket" } } } } } } } } }
+          /tickets/id/{id}:
+            get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Ticket" } } } } } }
+          /tickets/id/{id}/watchers:
+            get: { responses: { "200": { content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Person" } } } } } } }
+          /tickets/id/{id}/archive:
+            post: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Status" } } } } } }
+          /counts:
+            get: { responses: { "200": { content: { application/json: { schema: { type: integer } } } } } }
+        """;
+
+    private const string Changes = """
+        openapi: 3.0.0
+        servers: [ { url: "https://x.test/api" } ]
+        components:
+          schemas:
+            Person: { type: object, properties: { id: { type: string }, name: { type: string } } }
+            Status: { type: object, properties: { id: { type: string }, label: { type: string } } }
+            Change: { type: object, properties: { id: { type: string }, status: { $ref: "#/components/schemas/Status" }, owner: { $ref: "#/components/schemas/Person" } } }
+        paths:
+          /changes:
+            get: { responses: { "200": { content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Change" } } } } } } }
+          /changes/id/{id}:
+            get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Change" } } } } } }
+        """;
+
+    private static async Task<(DraftResult Result, ProductDefinition Product)> Draft(bool models = true)
+    {
+        var dir = Directory.CreateTempSubdirectory("fosrest-test-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "specs"));
+            await File.WriteAllTextAsync(Path.Combine(dir, "specs", "tickets.yaml"), Tickets);
+            await File.WriteAllTextAsync(Path.Combine(dir, "specs", "changes.yaml"), Changes);
+            var product = new ProductDefinition
+            {
+                Name = "TOPdesk",
+                Engine = new EngineReference("TOPdesk", new EngineConfig { Name = "TOPdesk", BaseUrl = "https://x.test", ItemsPaths = ["results"] }),
+                Sources =
+                [
+                    new SourceDefinition
+                    {
+                        Kind = SourceKind.SwaggerTopLevel, Spec = "specs/*", Convention = CrudConvention.Rest, ScopeTokens = [], ItemPathPatterns = ["{list}/id/{id}"],
+                        ServerUrl = ServerUrlMode.PathOnly, NestedResources = true, OperationCmdlets = true, Models = models,
+                        Module = "Fos.TOPdesk", Noun = "TOPdesk{Parent}{Singular}",
+                    },
+                ],
+            };
+            var result = await ProductDrafter.DraftAsync(product, new DraftOptions { ProductDirectory = dir, Log = new CollectingDraftLog() });
+            return (result, product);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public async Task Answers_become_models_named_after_their_definitions()
+    {
+        var (result, _) = await Draft();
+        var models = result.Models["Fos.TOPdesk"].ToDictionary(m => m.Name);
+
+        // Person is the same in both files: one model. Status differs: each takes its service's name.
+        Assert.Equal(["Change", "ChangesStatus", "Person", "Ticket", "TicketCaller", "TicketsStatus"], models.Keys.Order(StringComparer.Ordinal));
+
+        var ticket = models["Ticket"];
+        Assert.Equal("A ticket.", ticket.Description);
+        Assert.Equal(
+            [
+                ("id", "Id", "string"), ("created", "Created", "datetime"), // allOf: the base's first
+                ("number", "Number", "int"), ("count", "Count", "long"), ("score", "Score", "double"), ("open", "Open", "bool"),
+                ("caller", "Caller", "model:TicketCaller"), ("tags", "Tags", "list:string"), ("labels", "Labels", "map:string"),
+                ("extra", "Extra", "object"), ("either", "Either", "json"),
+                ("ticket", "TicketValue", "string"), // never the class's own name
+                // "Open" differs from "open" only in case: left to AdditionalProperties.
+                ("person", "Person", "model:Person"), ("status", "Status", "model:TicketsStatus"), ("parent", "Parent", "model:Ticket"),
+            ],
+            ticket.Properties.Select(p => (p.JsonName, p.Name, p.Type)));
+        Assert.Equal("The ticket's own name.", ticket.Properties.Single(p => p.JsonName == "ticket").Description);
+        Assert.Equal("model:ChangesStatus", models["Change"].Properties.Single(p => p.JsonName == "status").Type);
+    }
+
+    [Fact]
+    public async Task Each_method_knows_its_model()
+    {
+        var (result, _) = await Draft();
+        var configs = result.Modules["Fos.TOPdesk"].ToDictionary(c => c.Operation is null ? c.Noun : c.Operation.Verb + "-" + c.Noun);
+
+        // A list's item: in the engine's envelope (results), or the array's.
+        Assert.Equal(new Dictionary<string, string> { ["List"] = "model:Ticket", ["Get"] = "model:Ticket" }, configs["TOPdeskTicket"].Models);
+        Assert.Equal(new Dictionary<string, string> { ["List"] = "model:Person" }, configs["TOPdeskTicketWatcher"].Models);
+        Assert.Equal(new Dictionary<string, string> { ["List"] = "model:Change", ["Get"] = "model:Change" }, configs["TOPdeskChange"].Models);
+        Assert.Equal(new Dictionary<string, string> { ["Operation"] = "model:TicketsStatus" }, configs["Invoke-TOPdeskTicketArchive"].Models);
+        // A number is no model.
+        Assert.Null(configs["TOPdeskCount"].Models);
+    }
+
+    [Fact]
+    public async Task Models_are_opt_in()
+    {
+        var (result, _) = await Draft(models: false);
+        Assert.Empty(result.Models);
+        Assert.All(result.Modules["Fos.TOPdesk"], c => Assert.Null(c.Models));
+    }
+
+    [Fact]
+    public async Task The_client_returns_models_and_keeps_the_json_beside_them_for_the_cmdlets()
+    {
+        var (result, product) = await Draft();
+        var m = ModuleModel.Create(product, "Fos.TOPdesk", result.Modules["Fos.TOPdesk"], result.Models["Fos.TOPdesk"]);
+        Assert.Empty(m.Warnings);
+        var ticket = m.Resources.Single(r => r.Config.Noun == "TOPdeskTicket");
+
+        var client = ClientEmitter.Resource(m, ticket);
+        Assert.Contains("public IAsyncEnumerable<global::Fos.TOPdesk.Models.Ticket> ListAsync(", client);
+        Assert.Contains("FosRestModels.ToModels(ListJsonAsync(apiVersion, cancellationToken), global::Fos.TOPdesk.Models.TOPdeskJsonContext.Default.TicketModel, cancellationToken)", client);
+        Assert.Contains("public IAsyncEnumerable<JsonNode?> ListJsonAsync(", client);
+        Assert.Contains("public Task<global::Fos.TOPdesk.Models.Ticket?> GetAsync(string id, ", client);
+        Assert.Contains("public Task<JsonNode?> GetJsonAsync(string id, ", client);
+        // The cmdlets show the JSON as the API sent it.
+        var cmdlets = CmdletEmitter.Resource(m, ticket);
+        Assert.Contains(".GetJsonAsync(", cmdlets);
+        Assert.Contains(".ListJsonAsync(", cmdlets);
+        Assert.DoesNotContain(".GetAsync(", cmdlets);
+
+        var close = m.Operations.Single(o => o.CmdletName == "Invoke-FosTOPdeskTicketArchive");
+        Assert.Contains("public Task<global::Fos.TOPdesk.Models.TicketsStatus?> InvokeTicketArchiveAsync(string id, string? apiVersion = null, CancellationToken cancellationToken = default) => FosRestModels.ToModelAsync(InvokeTicketArchiveJsonAsync(id, apiVersion, cancellationToken)",
+            ClientEmitter.Operation(m, close));
+        Assert.Contains(".Operations.InvokeTicketArchiveJsonAsync(", CmdletEmitter.Operation(m, close));
+
+        var model = ModelEmitter.Model(m, result.Models["Fos.TOPdesk"].Single(x => x.Name == "Ticket"));
+        Assert.Contains("namespace Fos.TOPdesk.Models;", model);
+        Assert.Contains("[global::System.Text.Json.Serialization.JsonPropertyName(\"ticket\")]\n    public string? TicketValue { get; set; }", model.ReplaceLineEndings("\n"));
+        Assert.Contains("public global::System.Collections.Generic.Dictionary<string, string?>? Labels { get; set; }", model);
+        Assert.Contains("public global::System.Collections.Generic.List<string?>? Tags { get; set; }", model);
+        Assert.Contains("public global::System.DateTimeOffset? Created { get; set; }", model);
+        Assert.Contains("public global::Fos.TOPdesk.Models.Ticket? Parent { get; set; }", model);
+        Assert.Contains("[global::System.Text.Json.Serialization.JsonExtensionData]", model);
+
+        var context = ModelEmitter.Context(m);
+        Assert.Contains("public sealed partial class TOPdeskJsonContext : global::System.Text.Json.Serialization.JsonSerializerContext", context);
+        Assert.Contains("[global::System.Text.Json.Serialization.JsonSerializable(typeof(Ticket), TypeInfoPropertyName = \"TicketModel\")]", context);
+        Assert.Contains("typeof(global::FosRest.Engine.FosRestDateTimeOffsetConverter)", context);
+    }
+
+    [Fact]
+    public async Task Configs_without_their_model_fall_back_to_json_with_a_warning()
+    {
+        var (result, product) = await Draft();
+        var m = ModuleModel.Create(product, "Fos.TOPdesk", result.Modules["Fos.TOPdesk"], result.Models["Fos.TOPdesk"].Where(x => x.Name != "Ticket").ToList());
+        Assert.Contains(m.Warnings, w => w.Contains("model 'Ticket'"));
+        var client = ClientEmitter.Resource(m, m.Resources.Single(r => r.Config.Noun == "TOPdeskTicket"));
+        Assert.Contains("public Task<JsonNode?> GetAsync(", client);
+        Assert.DoesNotContain("GetJsonAsync", client);
+    }
+
+    [Fact]
+    public void Models_save_and_load_beside_the_resource_configs()
+    {
+        var dir = Directory.CreateTempSubdirectory("fosrest-test-").FullName;
+        try
+        {
+            var path = ModelConfig.PathFor(Path.Combine(dir, "ResourceConfig"), "Fos.TOPdesk");
+            Assert.EndsWith(Path.Combine("ResourceConfig", "Models", "Fos.TOPdesk.json"), path);
+            ModelConfig.Save(path, [new ModelConfig { Name = "Ticket", Properties = [new ModelPropertyConfig { JsonName = "id", Name = "Id", Type = ModelTypes.String }] }]);
+            var loaded = ModelConfig.Load(path).Single();
+            Assert.Equal(("Ticket", "id", "Id", "string"), (loaded.Name, loaded.Properties[0].JsonName, loaded.Properties[0].Name, loaded.Properties[0].Type));
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData("incident_response", "IncidentResponse")]
+    [InlineData("Page«Asset»", "PageAsset")]
+    [InlineData("2fa", "Model2fa")]
+    [InlineData("assetDto", "AssetDto")]
+    public void Definition_names_become_class_names(string definition, string expected) => Assert.Equal(expected, ModelBuilder.ModelName(definition));
+}

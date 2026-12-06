@@ -45,7 +45,7 @@ internal static partial class CmdletEmitter
                     w.Line().Open("protected override Task ProcessRecordAsync()");
                     w.Line($"var operations = {Client()};");
                     var listOnlyQuery = BuildQuery(w, r.ListQueryClass, r.ListQuery, "query");
-                    w.Line($"return base.WriteListAsync(operations.ListAsync({PathArgs(r.ListParams)}{listOnlyQuery}{Tail}));");
+                    w.Line($"return base.WriteListAsync(operations.List{m.JsonInfix(c, "List")}Async({PathArgs(r.ListParams)}{listOnlyQuery}{Tail}));");
                     w.Close().Close();
                     break;
 
@@ -67,10 +67,10 @@ internal static partial class CmdletEmitter
                     w.Open("if (base.IsGetMode)");
                     // A get parameter named like a list one of another type has no property of its own; it is left out.
                     var getQuery = BuildQuery(w, r.GetQueryClass, r.GetQuery.Where(g => !r.ListQuery.Any(l => l.Config.Param == g.Config.Param && l.Config.Type != g.Config.Type)).ToList(), "query");
-                    w.Line($"return base.WriteGetAsync(operations.GetAsync({PathArgs(r.ItemParams)}{getQuery}{Tail}));");
+                    w.Line($"return base.WriteGetAsync(operations.Get{m.JsonInfix(c, "Get")}Async({PathArgs(r.ItemParams)}{getQuery}{Tail}));");
                     w.Close();
                     var listQuery = BuildQuery(w, r.ListQueryClass, r.ListQuery, "listQuery");
-                    w.Line($"return base.WriteListAsync(operations.ListAsync({PathArgs(r.ListParams)}{listQuery}{Tail}));");
+                    w.Line($"return base.WriteListAsync(operations.List{m.JsonInfix(c, "List")}Async({PathArgs(r.ListParams)}{listQuery}{Tail}));");
                     w.Close().Close();
                     break;
                 }
@@ -81,7 +81,7 @@ internal static partial class CmdletEmitter
                     w.Open($"public sealed class {cls} : FosRestListCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
                     PathParameters(w, r.ListParams, null, r);
-                    w.Line().Line($"protected override Task ProcessRecordAsync() => base.WriteListAsync({Client()}.ListAsync({PathArgs(r.ListParams)}base.Query, {Tail}));");
+                    w.Line().Line($"protected override Task ProcessRecordAsync() => base.WriteListAsync({Client()}.List{m.JsonInfix(c, "List")}Async({PathArgs(r.ListParams)}base.Query, {Tail}));");
                     w.Close();
                     break;
 
@@ -95,8 +95,8 @@ internal static partial class CmdletEmitter
                     w.Line().Open("protected override Task ProcessRecordAsync()");
                     w.Line($"var operations = {Client()};");
                     w.Line("return base.IsGetMode");
-                    w.Line($"    ? base.WriteGetAsync(operations.GetAsync({PathArgs(r.ItemParams)}base.Query, {Tail}))");
-                    w.Line($"    : base.WriteListAsync(operations.ListAsync({PathArgs(r.ListParams)}base.Query, {Tail}));");
+                    w.Line($"    ? base.WriteGetAsync(operations.Get{m.JsonInfix(c, "Get")}Async({PathArgs(r.ItemParams)}base.Query, {Tail}))");
+                    w.Line($"    : base.WriteListAsync(operations.List{m.JsonInfix(c, "List")}Async({PathArgs(r.ListParams)}base.Query, {Tail}));");
                     w.Close().Close();
                     break;
 
@@ -129,7 +129,7 @@ internal static partial class CmdletEmitter
                         var value = p.IsJson ? $"base.ToJson(this.{id})" : $"this.{id}";
                         w.Line($"if (base.IsBound({Naming.Literal(id)})) body.{p.CSharpName} = {value};");
                     }
-                    w.Line($"return base.WriteResultAsync({Client()}.{(isNew ? "CreateAsync" : "UpdateAsync")}({PathArgs(pathParams)}body, {Tail}));");
+                    w.Line($"return base.WriteResultAsync({Client()}.{(isNew ? $"Create{m.JsonInfix(c, "New")}Async" : $"Update{m.JsonInfix(c, "Set")}Async")}({PathArgs(pathParams)}body, {Tail}));");
                     w.Close().Close();
                     break;
 
@@ -242,7 +242,7 @@ internal static partial class CmdletEmitter
         }
         var query = BuildQuery(w, o.QueryClass, o.Query, "query");
         var pathArgs = string.Concat(o.PathParams.Select(p => $"this.{Naming.Identifier(p)}, "));
-        w.Line($"return base.WriteResultAsync(new {m.ClientClass}(base.FosRest, base.EngineHost).Operations.{o.MethodName}({pathArgs}{bodyArg}{query}base.APIVersion, base.CancellationToken));");
+        w.Line($"return base.WriteResultAsync(new {m.ClientClass}(base.FosRest, base.EngineHost).Operations.{m.JsonMethodName(o)}({pathArgs}{bodyArg}{query}base.APIVersion, base.CancellationToken));");
         w.Close().Close();
         return w.ToString();
     }

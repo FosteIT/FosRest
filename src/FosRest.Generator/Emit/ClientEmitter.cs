@@ -80,9 +80,10 @@ internal static class ClientEmitter
 
         w.Open($"public sealed partial class {m.OperationsClass}");
         var summary = c.Docs?.GetValueOrDefault("Operation") is { } text ? Markdown.FirstSentence(text) : null;
-        w.Doc($"{(summary is null ? "" : Naming.XmlDoc(summary) + " ")}<c>{op.Method} {Naming.XmlDoc(op.PathTemplate)}</c> ({Naming.XmlDoc(o.CmdletName)}).");
-        if (c.Docs?.GetValueOrDefault("Operation") is { } docs && Markdown.Paragraphs(docs).ToList() is { Count: > 0 } paragraphs)
+        var doc = $"{(summary is null ? "" : Naming.XmlDoc(summary) + " ")}<c>{op.Method} {Naming.XmlDoc(op.PathTemplate)}</c> ({Naming.XmlDoc(o.CmdletName)}).";
+        void Remarks()
         {
+            if (c.Docs?.GetValueOrDefault("Operation") is not { } docs || Markdown.Paragraphs(docs).ToList() is not { Count: > 0 } paragraphs) return;
             w.Line("/// <remarks>");
             foreach (var paragraph in paragraphs) w.Line($"/// <para>{Naming.XmlDoc(paragraph)}</para>");
             w.Line("/// </remarks>");
@@ -98,7 +99,18 @@ internal static class ClientEmitter
         var bodyArg = bodyType is null ? "" : op.BodyRequired ? $"{bodyType} body, " : $"{bodyType}? body = null, ";
         var queryArg = o.QueryClass is null ? "" : $"{o.QueryClass}? query = null, ";
         var version = Naming.Literal(string.IsNullOrEmpty(c.ApiVersion) ? null : c.ApiVersion);
-        w.Open($"public Task<JsonNode?> {o.MethodName}({args}{bodyArg}{queryArg}string? apiVersion = {version}, CancellationToken cancellationToken = default)");
+        var parameters = $"{args}{bodyArg}{queryArg}string? apiVersion = {version}, CancellationToken cancellationToken = default";
+        var method = o.MethodName;
+        if (m.Result(c, "Operation") is { } typed)
+        {
+            method = m.JsonMethodName(o);
+            var arguments = string.Concat(o.PathParams.Select(p => Naming.CamelIdentifier(p) + ", ")) + (bodyType is null ? "" : "body, ") + (o.QueryClass is null ? "" : "query, ") + "apiVersion, cancellationToken";
+            w.Doc($"{doc} As <see cref=\"{m.ModelsNamespace}.{typed.Model}\"/>{(typed.Type.Contains("List<") ? "s" : "")}; <c>{method}</c> has the answer as JSON."); Remarks();
+            w.Line($"public Task<{typed.Type}?> {o.MethodName}({parameters}) => FosRestModels.ToModelAsync({method}({arguments}), {typed.TypeInfo});").Line();
+            doc += " The answer as JSON, whatever its shape.";
+        }
+        w.Doc(doc); Remarks();
+        w.Open($"public Task<JsonNode?> {method}({parameters})");
         foreach (var p in o.PathParams) w.Line($"ArgumentException.ThrowIfNullOrEmpty({Naming.CamelIdentifier(p)});");
         if (bodyType is not null && op.BodyRequired) w.Line("ArgumentNullException.ThrowIfNull(body);");
         var path = CodeWriter.PathExpression(op.PathTemplate, Naming.CamelIdentifier);
@@ -149,11 +161,26 @@ internal static class ClientEmitter
             w.Line("/// </remarks>");
         }
         const string Tail = "string? apiVersion = DefaultApiVersion, CancellationToken cancellationToken = default";
+        string Names(IEnumerable<string> pathParams, bool query, bool body) =>
+            string.Concat(pathParams.Select(p => Naming.CamelIdentifier(p) + ", ")) + (query ? "query, " : "") + (body ? "body, " : "") + "apiVersion, cancellationToken";
+        // The typed method under the plain name, when the answer has a model: its JSON twin is then ...JsonAsync.
+        string Name(string key, string name, string summary, string parameters, string arguments, bool list = false)
+        {
+            if (m.Result(c, key) is not { } typed) return name + "Async";
+            w.Line().Doc($"{summary} As <see cref=\"{m.ModelsNamespace}.{typed.Model}\"/>{(typed.Type.Contains("List<") ? "s" : "")}; <c>{name}JsonAsync</c> has the answer as JSON."); SpecRemarks(w, c, key == "New" ? "New" : key == "Set" ? "Set" : key);
+            w.Line(list
+                ? $"public IAsyncEnumerable<{typed.Type}> {name}Async({parameters}) => FosRestModels.ToModels({name}JsonAsync({arguments}), {typed.TypeInfo}, cancellationToken);"
+                : $"public Task<{typed.Type}?> {name}Async({parameters}) => FosRestModels.ToModelAsync({name}JsonAsync({arguments}), {typed.TypeInfo});");
+            return name + "JsonAsync";
+        }
+        static string AsJson(string method, string summary) => method.EndsWith("JsonAsync", StringComparison.Ordinal) ? summary + " The answer as JSON, whatever its shape." : summary;
 
         if (r.Verbs.Contains("Get"))
         {
-            w.Line().Doc($"Lists {Naming.XmlDoc(c.Noun)} resources, following every page."); SpecRemarks(w, c, "List");
-            w.Open($"public IAsyncEnumerable<JsonNode?> ListAsync({Args(r.ListParams)}{QueryArg(r, r.ListQueryClass)}{Tail})");
+            var listParameters = $"{Args(r.ListParams)}{QueryArg(r, r.ListQueryClass)}{Tail}";
+            var listMethod = Name("List", "List", $"Lists {Naming.XmlDoc(c.Noun)} resources, following every page.", listParameters, Names(r.ListParams, QueryArg(r, r.ListQueryClass).Length > 0, false), list: true);
+            w.Line().Doc(AsJson(listMethod, $"Lists {Naming.XmlDoc(c.Noun)} resources, following every page.")); SpecRemarks(w, c, "List");
+            w.Open($"public IAsyncEnumerable<JsonNode?> {listMethod}({listParameters})");
             Checks(r.ListParams);
             w.Line($"var resource = {ApplyQuery(r, r.ListQueryClass, Path(r.ListPath))};");
             var offset = c.OffsetParameter is { } o ? $", offsetParameter: {Naming.Literal(o)}" : "";
@@ -162,8 +189,10 @@ internal static class ClientEmitter
 
             if (!r.IsListOnly)
             {
-                w.Line().Doc($"Gets one {Naming.XmlDoc(c.Noun)}."); SpecRemarks(w, c, "Get");
-                w.Open($"public Task<JsonNode?> GetAsync({Args(r.ItemParams)}{QueryArg(r, r.GetQueryClass)}{Tail})");
+                var getParameters = $"{Args(r.ItemParams)}{QueryArg(r, r.GetQueryClass)}{Tail}";
+                var getMethod = Name("Get", "Get", $"Gets one {Naming.XmlDoc(c.Noun)}.", getParameters, Names(r.ItemParams, QueryArg(r, r.GetQueryClass).Length > 0, false));
+                w.Line().Doc(AsJson(getMethod, $"Gets one {Naming.XmlDoc(c.Noun)}.")); SpecRemarks(w, c, "Get");
+                w.Open($"public Task<JsonNode?> {getMethod}({getParameters})");
                 Checks(r.ItemParams);
                 w.Line($"var resource = {ApplyQuery(r, r.GetQueryClass, Path(r.ItemPath!))};");
                 w.Line("return _client.Context.Client.SendAsync(_client.Request(Engine, HttpMethod.Get, resource, apiVersion), _client.Host, cancellationToken);");
@@ -174,8 +203,11 @@ internal static class ClientEmitter
         if (r.Verbs.Contains("New"))
         {
             var required = c.Properties.Where(p => p.RequiredForNew).Select(p => Naming.Literal(p.JsonName)).ToList();
-            w.Line().Doc($"Creates a {Naming.XmlDoc(c.Noun)} ({(r.CreatesWithPut ? "PUT to its item path" : "POST to the collection")})."); SpecRemarks(w, c, "New");
-            w.Open($"public Task<JsonNode?> CreateAsync({Args(r.CreateParams)}{r.BodyClass} body, {Tail})");
+            var createSummary = $"Creates a {Naming.XmlDoc(c.Noun)} ({(r.CreatesWithPut ? "PUT to its item path" : "POST to the collection")}).";
+            var createParameters = $"{Args(r.CreateParams)}{r.BodyClass} body, {Tail}";
+            var createMethod = Name("New", "Create", createSummary, createParameters, Names(r.CreateParams, false, true));
+            w.Line().Doc(AsJson(createMethod, createSummary)); SpecRemarks(w, c, "New");
+            w.Open($"public Task<JsonNode?> {createMethod}({createParameters})");
             Checks(r.CreateParams);
             w.Line("ArgumentNullException.ThrowIfNull(body);");
             if (required.Count > 0) w.Line($"body.EnsureSet({string.Join(", ", required)});");
@@ -186,8 +218,11 @@ internal static class ClientEmitter
 
         if (r.Verbs.Contains("Set"))
         {
-            w.Line().Doc($"Updates a {Naming.XmlDoc(c.Noun)} ({r.UpdateMethod.ToUpperInvariant()}); only the body's set fields are sent."); SpecRemarks(w, c, "Set");
-            w.Open($"public Task<JsonNode?> UpdateAsync({Args(r.ItemParams)}{r.BodyClass} body, {Tail})");
+            var updateSummary = $"Updates a {Naming.XmlDoc(c.Noun)} ({r.UpdateMethod.ToUpperInvariant()}); only the body's set fields are sent.";
+            var updateParameters = $"{Args(r.ItemParams)}{r.BodyClass} body, {Tail}";
+            var updateMethod = Name("Set", "Update", updateSummary, updateParameters, Names(r.ItemParams, false, true));
+            w.Line().Doc(AsJson(updateMethod, updateSummary)); SpecRemarks(w, c, "Set");
+            w.Open($"public Task<JsonNode?> {updateMethod}({updateParameters})");
             Checks(r.ItemParams);
             w.Line("ArgumentNullException.ThrowIfNull(body);");
             w.Line($"var request = _client.Request(Engine, HttpMethod.{r.UpdateMethod}, {Path(r.ItemPath!)}, apiVersion, body.ToJson());");

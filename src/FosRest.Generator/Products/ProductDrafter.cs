@@ -42,6 +42,8 @@ public sealed class DraftResult
     public int CandidateCount { get; set; }
     /// <summary>How many of the configs are operation cmdlets (<see cref="ResourceConfig.Operation"/>).</summary>
     public int OperationCount { get; set; }
+    /// <summary>Typed models by module, for sources with <see cref="SourceDefinition.Models"/>.</summary>
+    public SortedDictionary<string, List<ModelConfig>> Models { get; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
 public sealed class DraftOptions
@@ -105,23 +107,26 @@ public static partial class ProductDrafter
         });
         result.DraftFailures.AddRange(failures.OrderBy(f => f.Order).Select(f => f.Failure));
 
+        var modelSources = new List<ModelSource>();
         foreach (var c in deduped)
         {
             if (!drafted.TryGetValue(c, out var config)) continue;
             if (!result.Modules.TryGetValue(c.Module, out var list)) result.Modules[c.Module] = list = [];
             list.Add(config);
+            if (c.Source.Models && c.Source.Kind == SourceKind.SwaggerTopLevel) modelSources.Add(ResourceModelSource(c, config));
         }
 
         var withOperations = specs.Where(s => VerbsOf(s.Source, options) is not { } verbs || verbs.Contains("Operations", StringComparer.OrdinalIgnoreCase)).ToList();
         if (withOperations.Count > 0)
         {
-            foreach (var config in DraftOperations(product, withOperations, drafted, options, result))
+            foreach (var config in DraftOperations(product, withOperations, drafted, options, result, modelSources))
             {
                 if (!result.Modules.TryGetValue(config.Module, out var list)) result.Modules[config.Module] = list = [];
                 list.Add(config);
                 result.OperationCount++;
             }
         }
+        if (modelSources.Count > 0) DraftModels(product, modelSources, result);
         return result;
     }
 
