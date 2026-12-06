@@ -25,6 +25,8 @@ public static partial class Naming
         if (english)
         {
             if (plural.EndsWith("series", StringComparison.OrdinalIgnoreCase)) return plural;
+            // An acronym, not a plural: dns, sms.
+            if (!plural.Any(c => "aeiouyAEIOUY".Contains(c))) return plural;
             if (plural.EndsWith("uses", StringComparison.OrdinalIgnoreCase)) return plural[..^2];
             if (EsRegex().IsMatch(plural)) return plural[..^2];
             if (plural.EndsWith("us", StringComparison.OrdinalIgnoreCase) || plural.EndsWith("is", StringComparison.OrdinalIgnoreCase)) return plural;

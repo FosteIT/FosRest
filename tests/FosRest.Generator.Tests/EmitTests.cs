@@ -67,6 +67,19 @@ public class EmitTests
     }
 
     [Fact]
+    public void A_parameter_named_Task_does_not_hide_the_type()
+    {
+        // Cloudflare's feedback has a "task" property: -Task on the cmdlet, which an unqualified Task would then mean.
+        var c = Config();
+        c.Properties.Add(new() { JsonName = "task", Param = "Task" });
+        var m = ModuleModel.Create(Product, "PS.Graph", [c]);
+        var code = string.Concat(CmdletEmitter.Resource(m, m.Resources[0]));
+        Assert.Contains("public string? Task { get; set; }", code);
+        Assert.DoesNotContain("override Task ", code);
+        Assert.DoesNotContain("return Task.", code);
+    }
+
+    [Fact]
     public void Duplicate_nouns_keep_the_last()
     {
         var first = Config();

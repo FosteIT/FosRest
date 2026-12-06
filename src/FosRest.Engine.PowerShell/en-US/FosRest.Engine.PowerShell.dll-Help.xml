@@ -64,6 +64,15 @@
           </dev:type>
         </command:parameter>
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>SkipCertificateCheck</maml:name>
+          <maml:description>
+            <maml:para>Don't validate this session's TLS certificates, for a device on a self-signed certificate, e.g. a UniFi console on its local address.</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>SwitchParameter</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>AuthPluginName</maml:name>
           <maml:description>
             <maml:para>For auth scheme Custom; defaults to the engine's.</maml:para>
@@ -233,6 +242,16 @@
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
           <maml:name>String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>SkipCertificateCheck</maml:name>
+        <maml:description>
+          <maml:para>Don't validate this session's TLS certificates, for a device on a self-signed certificate, e.g. a UniFi console on its local address.</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
+        <dev:type>
+          <maml:name>SwitchParameter</maml:name>
         </dev:type>
       </command:parameter>
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
@@ -2059,6 +2078,16 @@
             <maml:name>String[]</maml:name>
           </dev:type>
         </command:parameter>
+        <command:parameter required="false" variableLength="true" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>ResultPath</maml:name>
+          <maml:description>
+            <maml:para>Path to the resource in a single response's envelope - Cloudflare's result of { success, errors, result }. A get, create, update or action returns what is there (the whole body when it isn't). Empty: responses are the resource.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true" variableLength="true">String[]</command:parameterValue>
+          <dev:type>
+            <maml:name>String[]</maml:name>
+          </dev:type>
+        </command:parameter>
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>PageParamName</maml:name>
           <maml:description>
@@ -2082,7 +2111,7 @@
         <command:parameter required="false" variableLength="true" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>PageValuePath</maml:name>
           <maml:description>
-            <maml:para>Cursor paging: the next page parameter value is read from this path in the previous response.</maml:para>
+            <maml:para>Cursor paging: the next page parameter value is read from this path in the previous response (UniFi's nextToken). The first request has no page parameter; paging stops when the response has no next value.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="true">String[]</command:parameterValue>
           <dev:type>
@@ -2092,7 +2121,7 @@
         <command:parameter required="false" variableLength="true" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>TotalCountPath</maml:name>
           <maml:description>
-            <maml:para>Path to a grand total; computed paging stops once that many items have arrived. Without it, paging stops at the first empty page.</maml:para>
+            <maml:para>Path to a grand total; computed paging stops once that many items have arrived. Without it, paging stops at the first empty page. With it, a list whose operation has an offset parameter pages by raising it (UniFi Network's offset).</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="true">String[]</command:parameterValue>
           <dev:type>
@@ -2426,6 +2455,16 @@
           <maml:name>String[]</maml:name>
         </dev:type>
       </command:parameter>
+      <command:parameter required="false" variableLength="true" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>ResultPath</maml:name>
+        <maml:description>
+          <maml:para>Path to the resource in a single response's envelope - Cloudflare's result of { success, errors, result }. A get, create, update or action returns what is there (the whole body when it isn't). Empty: responses are the resource.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true" variableLength="true">String[]</command:parameterValue>
+        <dev:type>
+          <maml:name>String[]</maml:name>
+        </dev:type>
+      </command:parameter>
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>PageParamName</maml:name>
         <maml:description>
@@ -2449,7 +2488,7 @@
       <command:parameter required="false" variableLength="true" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>PageValuePath</maml:name>
         <maml:description>
-          <maml:para>Cursor paging: the next page parameter value is read from this path in the previous response.</maml:para>
+          <maml:para>Cursor paging: the next page parameter value is read from this path in the previous response (UniFi's nextToken). The first request has no page parameter; paging stops when the response has no next value.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="true">String[]</command:parameterValue>
         <dev:type>
@@ -2459,7 +2498,7 @@
       <command:parameter required="false" variableLength="true" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>TotalCountPath</maml:name>
         <maml:description>
-          <maml:para>Path to a grand total; computed paging stops once that many items have arrived. Without it, paging stops at the first empty page.</maml:para>
+          <maml:para>Path to a grand total; computed paging stops once that many items have arrived. Without it, paging stops at the first empty page. With it, a list whose operation has an offset parameter pages by raising it (UniFi Network's offset).</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="true">String[]</command:parameterValue>
         <dev:type>

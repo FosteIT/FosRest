@@ -17,6 +17,12 @@ public sealed class ConnectOptions
     /// </summary>
     public string? BaseUrl { get; set; }
 
+    /// <summary>
+    /// Don't validate this session's TLS certificates - for a device on a self-signed certificate (a UniFi console on
+    /// its local address). Other sessions of the engine, and the engine itself, keep validating.
+    /// </summary>
+    public bool SkipCertificateCheck { get; set; }
+
     public string? ApiKey { get; set; }
 
     public string? Username { get; set; }
@@ -41,4 +47,5 @@ public sealed class ConnectOptions
 }
 
 /// <summary>A connected session as callers may see it - no secrets.</summary>
-public sealed record SessionInfo(string Engine, AuthScheme AuthScheme, DateTimeOffset? ExpiresOn, bool HasRefreshToken, string? AuthPluginName, string? BaseUrl = null);
+public sealed record SessionInfo(string Engine, AuthScheme AuthScheme, DateTimeOffset? ExpiresOn, bool HasRefreshToken, string? AuthPluginName, string? BaseUrl = null,
+    bool SkipCertificateCheck = false);

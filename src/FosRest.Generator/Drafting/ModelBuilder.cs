@@ -15,12 +15,14 @@ public sealed class ModelBuilder
 {
     private const int MaxDepth = 40;
     private readonly IReadOnlyList<string> _itemsPaths;
+    private readonly IReadOnlyList<string> _resultPath;
     private readonly List<Draft> _drafts = [];
     private readonly Dictionary<string, string> _byRef = new(StringComparer.Ordinal);
     private readonly Dictionary<JsonNode, Draft> _byNode = new(ReferenceEqualityComparer.Instance);
 
     /// <param name="itemsPaths">The engine's envelope properties (<c>value</c>, <c>dataSet</c>): a list's items are in the first one there is.</param>
-    public ModelBuilder(IReadOnlyList<string> itemsPaths) => _itemsPaths = itemsPaths;
+    /// <param name="resultPath">The engine's single-response envelope (<c>result</c>): a get's resource is there when the schema has it.</param>
+    public ModelBuilder(IReadOnlyList<string> itemsPaths, IReadOnlyList<string>? resultPath = null) => (_itemsPaths, _resultPath) = (itemsPaths, resultPath ?? []);
 
     private sealed class Draft
     {
@@ -51,8 +53,15 @@ public sealed class ModelBuilder
         {
             var resolved = Resolve(document, schema);
             if (resolved.SchemaType() == "array") schema = resolved.Prop("items");
-            else if (_itemsPaths.Select(p => resolved.Obj("properties").Prop(p)).FirstOrDefault(p => Resolve(document, p).SchemaType() == "array") is { } envelope)
+            else if (_itemsPaths.Select(p => Property(document, resolved, p)).FirstOrDefault(p => Resolve(document, p).SchemaType() == "array") is { } envelope)
                 schema = Resolve(document, envelope).Prop("items");
+        }
+        else if (_resultPath.Count > 0)
+        {
+            // { success, errors, result: {...} }: the engine returns the result, so the model is its.
+            var inner = schema;
+            foreach (var segment in _resultPath) inner = inner is null ? null : Property(document, Resolve(document, inner), segment);
+            if (inner is not null) schema = inner;
         }
         var type = TypeOf(spec, schema, name, 0);
         return ModelTypes.ModelName(type) is not null ? type : null;
@@ -239,6 +248,14 @@ public sealed class ModelBuilder
             if (at >= 0) properties[at] = (name, propertySchema);
             else properties.Add((name, propertySchema));
         }
+    }
+
+    /// <summary>A property's schema, its own or from an <c>allOf</c> part (Cloudflare's envelopes are <c>allOf</c> a common response).</summary>
+    private static JsonNode? Property(JsonObject document, JsonNode? schema, string name)
+    {
+        var properties = new List<(string Name, JsonNode? Schema)>();
+        Collect(document, schema, properties, new HashSet<JsonNode>(ReferenceEqualityComparer.Instance));
+        return properties.FindLast(p => p.Name == name).Schema;
     }
 
     private static JsonNode? Resolve(JsonObject document, JsonNode? schema)

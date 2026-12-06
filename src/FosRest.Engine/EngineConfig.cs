@@ -93,13 +93,24 @@ public sealed record EngineConfig
     public string? NextLinkHeaderName { get; init; }
     /// <summary>Candidate property names, tried in order, holding a list response's items. Empty: list responses are bare arrays.</summary>
     public IReadOnlyList<string> ItemsPaths { get; init; } = ["value"];
+    /// <summary>
+    /// Path to the resource in a single response's envelope - Cloudflare's <c>result</c> of <c>{ success, errors, result }</c>.
+    /// A get, create, update or action returns what is there (the whole body when it isn't). Empty: responses are the resource.
+    /// </summary>
+    public IReadOnlyList<string> ResultPath { get; init; } = [];
     /// <summary>Turns on computed paging: the query parameter set on every request (Cloudflare's <c>page</c>).</summary>
     public string? PageParamName { get; init; }
     /// <summary>The page parameter's value on the first request; later pages increment it.</summary>
     public int PageStartValue { get; init; } = 1;
-    /// <summary>Cursor paging: the next page parameter value is read from this path in the previous response.</summary>
+    /// <summary>
+    /// Cursor paging: the next page parameter value is read from this path in the previous response (UniFi's <c>nextToken</c>).
+    /// The first request has no page parameter; paging stops when the response has no next value.
+    /// </summary>
     public IReadOnlyList<string> PageValuePath { get; init; } = [];
-    /// <summary>Path to a grand total; computed paging stops once that many items have arrived. Without it, paging stops at the first empty page.</summary>
+    /// <summary>
+    /// Path to a grand total; computed paging stops once that many items have arrived. Without it, paging stops at the first
+    /// empty page. With it, a list whose operation has an offset parameter pages by raising it (UniFi Network's <c>offset</c>).
+    /// </summary>
     public IReadOnlyList<string> TotalCountPath { get; init; } = [];
     /// <summary>Path to a count telling an empty list apart from a single resource.</summary>
     public IReadOnlyList<string> EmptyCountPath { get; init; } = [];

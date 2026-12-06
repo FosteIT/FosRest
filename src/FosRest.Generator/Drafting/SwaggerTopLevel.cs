@@ -141,6 +141,8 @@ public static partial class SwaggerTopLevel
         public CrudConvention Convention { get; init; } = CrudConvention.Arm;
         /// <summary>Server URL variables left as path placeholders rather than filled with their defaults.</summary>
         public IReadOnlyList<string> ServerVariableParams { get; init; } = [];
+        /// <summary>Which of the spec's servers to take.</summary>
+        public int Server { get; init; }
         /// <summary>Keep only the path of the spec's server URL (<c>/tas/api</c>) - the host comes from the engine or the session.</summary>
         public bool ServerPathOnly { get; init; }
         public string Prefix { get; init; } = "Fos";
@@ -157,7 +159,7 @@ public static partial class SwaggerTopLevel
     public static ResourceConfig Draft(JsonObject document, DraftRequest r, IDraftLog log)
     {
         var paths = document.Obj("paths");
-        var basePath = BasePath(document, r.ServerVariableParams);
+        var basePath = BasePath(document, r.ServerVariableParams, r.Server);
         if (r.ServerPathOnly) basePath = PathOnly(basePath);
         var spec = r.QueryStyle == QueryStyles.Spec;
         var hidden = r.HiddenQueryParameters.Concat(r.OffsetParameters).ToList();
@@ -275,12 +277,15 @@ public static partial class SwaggerTopLevel
     /// Swagger's <c>basePath</c>, or OpenAPI 3's first server URL with variables filled from their defaults
     /// (except those kept as path placeholders). No trailing slash.
     /// </summary>
-    public static string BasePath(JsonObject document, IReadOnlyList<string>? keepVariables = null)
+    public static string BasePath(JsonObject document, IReadOnlyList<string>? keepVariables = null, int server = 0)
     {
         if (document.Str("basePath") is { Length: > 0 } basePath) return basePath.TrimEnd('/');
-        if (document.Arr("servers") is { Count: > 0 } servers && servers[0].Str("url") is { Length: > 0 } url)
+        if (document.Arr("servers") is { Count: > 0 } servers)
         {
-            if (servers[0].Obj("variables") is { } variables)
+            if (server < 0 || server >= servers.Count)
+                throw new InvalidDataException($"The spec has {servers.Count} server(s); there is no server {server}.");
+            if (servers[server].Str("url") is not { Length: > 0 } url) return string.Empty;
+            if (servers[server].Obj("variables") is { } variables)
             {
                 foreach (var (name, variable) in variables)
                 {

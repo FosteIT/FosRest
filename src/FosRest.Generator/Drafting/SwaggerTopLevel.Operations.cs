@@ -21,6 +21,7 @@ public static partial class SwaggerTopLevel
         public required string Verb { get; init; }
         public string? ApiVersion { get; init; }
         public IReadOnlyList<string> ServerVariableParams { get; init; } = [];
+        public int Server { get; init; }
         public bool ServerPathOnly { get; init; }
         public string Prefix { get; init; } = "Fos";
         public string QueryStyle { get; init; } = QueryStyles.OData;
@@ -48,7 +49,7 @@ public static partial class SwaggerTopLevel
             return null;
         }
 
-        var basePath = BasePath(document, r.ServerVariableParams);
+        var basePath = BasePath(document, r.ServerVariableParams, r.Server);
         if (r.ServerPathOnly) basePath = PathOnly(basePath);
         var path = r.Path;
         var trailing = r.SubjectParam ?? (TrailingParamRegex().Match(path) is { Success: true } t ? t.Groups[1].Value : null);

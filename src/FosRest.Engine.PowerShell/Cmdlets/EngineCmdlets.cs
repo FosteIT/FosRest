@@ -48,6 +48,8 @@ public sealed class RegisterFosRestEngineCommand : PSCmdlet
     [Parameter(ParameterSetName = ByParameters)] public string? NextLinkHeaderName { get; set; }
     /// <inheritdoc cref="EngineConfig.ItemsPaths"/>
     [Parameter(ParameterSetName = ByParameters)] [AllowEmptyCollection] public string[] ItemsPaths { get; set; } = ["value"];
+    /// <inheritdoc cref="EngineConfig.ResultPath"/>
+    [Parameter(ParameterSetName = ByParameters)] public string[] ResultPath { get; set; } = [];
     /// <inheritdoc cref="EngineConfig.PageParamName"/>
     [Parameter(ParameterSetName = ByParameters)] public string? PageParamName { get; set; }
     /// <inheritdoc cref="EngineConfig.PageStartValue"/>
@@ -106,6 +108,7 @@ public sealed class RegisterFosRestEngineCommand : PSCmdlet
             NextLinkIsRelative = NextLinkIsRelative,
             NextLinkHeaderName = NextLinkHeaderName,
             ItemsPaths = ItemsPaths,
+            ResultPath = ResultPath,
             PageParamName = PageParamName,
             PageStartValue = PageStartValue,
             PageValuePath = PageValuePath,

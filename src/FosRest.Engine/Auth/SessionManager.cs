@@ -38,8 +38,8 @@ public sealed class SessionManager
                 $"Engine '{config.Name}' would need a device code sign-in, and no one is here to enter the code: this context isn't interactive. " +
                 "Connect with a refresh token, client credentials or another scheme.");
 
-        var session = new Session { Engine = config.Name, AuthScheme = scheme, BaseUrl = NormalizeBaseUrl(options.BaseUrl) };
-        var http = _context.GetHttpClient(config.SkipCertificateCheck);
+        var session = new Session { Engine = config.Name, AuthScheme = scheme, BaseUrl = NormalizeBaseUrl(options.BaseUrl), SkipCertificateCheck = options.SkipCertificateCheck };
+        var http = _context.GetHttpClient(config.SkipCertificateCheck || options.SkipCertificateCheck);
 
         switch (scheme)
         {
@@ -157,6 +157,9 @@ public sealed class SessionManager
     /// <summary>The base URL the engine's session was connected with, or null to use the engine's own.</summary>
     public string? GetBaseUrl(string engine) => _sessions.TryGetValue(engine, out var s) ? s.BaseUrl : null;
 
+    /// <summary>Whether the engine's session was connected with <see cref="ConnectOptions.SkipCertificateCheck"/>.</summary>
+    public bool SkipsCertificateCheck(string engine) => _sessions.TryGetValue(engine, out var s) && s.SkipCertificateCheck;
+
     private static string? NormalizeBaseUrl(string? baseUrl)
     {
         if (string.IsNullOrWhiteSpace(baseUrl)) return null;
@@ -249,7 +252,7 @@ public sealed class SessionManager
         }
 
         host.WriteVerbose($"[{session.Engine}] Access token expires {session.ExpiresOn:u}; refreshing.");
-        var http = _context.GetHttpClient(_context.Engines.TryGet(session.Engine, out var c) && c.SkipCertificateCheck);
+        var http = _context.GetHttpClient(session.SkipCertificateCheck || (_context.Engines.TryGet(session.Engine, out var c) && c.SkipCertificateCheck));
         try
         {
             Apply(session, await OAuth2.ExchangeAsync(http, session.TokenUrl!, GrantForm(session), _context.Time, ct).ConfigureAwait(false));
@@ -322,9 +325,10 @@ public sealed class SessionManager
         public string? Scope { get; set; }
         public string? AuthPluginName { get; set; }
         public string? BaseUrl { get; init; }
+        public bool SkipCertificateCheck { get; init; }
         public object? PluginState { get; set; }
         public SemaphoreSlim Lock { get; } = new(1, 1);
 
-        public SessionInfo ToInfo() => new(Engine, AuthScheme, ExpiresOn, !string.IsNullOrEmpty(RefreshToken), AuthPluginName, BaseUrl);
+        public SessionInfo ToInfo() => new(Engine, AuthScheme, ExpiresOn, !string.IsNullOrEmpty(RefreshToken), AuthPluginName, BaseUrl, SkipCertificateCheck);
     }
 }

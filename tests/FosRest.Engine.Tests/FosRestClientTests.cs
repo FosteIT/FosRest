@@ -167,17 +167,50 @@ public class FosRestClientTests
     [Fact]
     public async Task Cursor_paging_reads_next_value_from_response()
     {
-        var (http, ctx) = await Connected(Engine(e => e with { ItemsPaths = ["data"], PageParamName = "cursor", PageValuePath = ["next"] }),
-            r => FakeHttp.Json(r.Query("cursor") switch
+        var (http, ctx) = await Connected(Engine(e => e with { ItemsPaths = ["data"], PageParamName = "nextToken", PageValuePath = ["nextToken"] }),
+            r => FakeHttp.Json(r.QueryOrNull("nextToken") switch
             {
-                "1" => """{"data":[{}],"next":"abc"}""",
-                _ => """{"data":[{}],"next":null}""",
+                null => """{"data":[{}],"nextToken":"abc"}""",
+                _ => """{"data":[{}],"nextToken":null}""",
             }));
 
         var items = await ctx.Client.ListAsync(Get("x"));
 
         Assert.Equal(2, items.Count);
-        Assert.Equal(["1", "abc"], http.Requests.Select(r => r.Query("cursor")));
+        // No cursor to start from: the first request has none.
+        Assert.Equal([null, "abc"], http.Requests.Select(r => r.QueryOrNull("nextToken")));
+    }
+
+    [Fact]
+    public async Task Offset_paging_raises_the_offset_until_the_total_has_arrived()
+    {
+        var (http, ctx) = await Connected(Engine(e => e with { ItemsPaths = ["data"], TotalCountPath = ["totalCount"] }),
+            r => FakeHttp.Json((r.QueryOrNull("offset") ?? "0") switch
+            {
+                "0" => """{"offset":0,"limit":2,"count":2,"totalCount":5,"data":[{"i":1},{"i":2}]}""",
+                "2" => """{"offset":2,"limit":2,"count":2,"totalCount":5,"data":[{"i":3},{"i":4}]}""",
+                _ => """{"offset":4,"limit":2,"count":1,"totalCount":5,"data":[{"i":5}]}""",
+            }));
+
+        var items = await ctx.Client.ListAsync(new FosRestRequest { Engine = "Test", Resource = "/v1/sites", OffsetParameter = "offset" });
+
+        Assert.Equal([1, 2, 3, 4, 5], items.Select(i => (int)i!["i"]!));
+        Assert.Equal([null, "2", "4"], http.Requests.Select(r => r.QueryOrNull("offset")));
+    }
+
+    [Fact]
+    public async Task A_result_path_unwraps_single_responses_and_leaves_lists_alone()
+    {
+        var (_, ctx) = await Connected(Engine(e => e with { ItemsPaths = ["result"], ResultPath = ["result"] }),
+            r => FakeHttp.Json(r.Uri.AbsolutePath.EndsWith("/zones")
+                ? """{"success":true,"errors":[],"result":[{"id":"a"},{"id":"b"}],"result_info":{"total_count":2}}"""
+                : """{"success":true,"errors":[],"result":{"id":"a","name":"example.com"}}"""));
+
+        var zone = await ctx.Client.SendAsync(Get("/zones/a"));
+        Assert.Equal("example.com", (string)zone!["name"]!);
+        Assert.Equal(["a", "b"], (await ctx.Client.ListAsync(Get("/zones"))).Select(z => (string)z!["id"]!));
+        // A singleton read as a list: the resource, not the envelope.
+        Assert.Equal("example.com", (string)Assert.Single(await ctx.Client.ListAsync(Get("/zones/a/settings")))!["name"]!);
     }
 
     [Fact]

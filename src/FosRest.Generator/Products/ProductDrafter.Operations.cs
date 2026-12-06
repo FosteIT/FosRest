@@ -31,6 +31,12 @@ public static partial class ProductDrafter
         ["enable"] = "Enable", ["disable"] = "Disable", ["resolve"] = "Resolve", ["rename"] = "Rename", ["sync"] = "Sync",
         ["confirm"] = "Confirm", ["register"] = "Register", ["unregister"] = "Unregister", ["suspend"] = "Suspend", ["resume"] = "Resume",
         ["restart"] = "Restart", ["block"] = "Block", ["unblock"] = "Unblock", ["grant"] = "Grant", ["revoke"] = "Revoke",
+        ["create"] = "New", ["validate"] = "Test", ["verify"] = "Test", ["test"] = "Test", ["purge"] = "Clear",
+        ["preview"] = "Invoke", ["rotate"] = "Invoke", ["evaluate"] = "Invoke", ["scan"] = "Invoke", ["upsert"] = "Invoke",
+        ["unrevoke"] = "Invoke", ["invalidate"] = "Invoke", ["resubmit"] = "Invoke", ["ack"] = "Invoke", ["extend"] = "Invoke",
+        ["rollback"] = "Invoke", ["dismiss"] = "Invoke", ["undismiss"] = "Invoke", ["retry"] = "Invoke", ["kick"] = "Invoke",
+        ["mute"] = "Invoke", ["unmute"] = "Invoke", ["play"] = "Start", ["activate"] = "Enable", ["deactivate"] = "Disable",
+        ["arm"] = "Invoke", ["disarm"] = "Invoke",
     };
 
     /// <summary>What an operation says it does - its operationId's first word, else its summary's - as a verb.</summary>
@@ -42,6 +48,39 @@ public static partial class ProductDrafter
         ["get"] = "Search", ["search"] = "Search", ["find"] = "Search", ["filter"] = "Search", ["retrieve"] = "Search", ["return"] = "Search", ["query"] = "Search", ["list"] = "Search",
         ["send"] = "Send", ["trigger"] = "Invoke", ["invoke"] = "Invoke", ["run"] = "Invoke", ["execute"] = "Invoke",
     };
+
+    /// <summary>
+    /// For <see cref="SourceDefinition.NounFromOperationId"/>: an operationId's first word as a verb - <c>rebootDevice</c>
+    /// is Restart-{Engine}Device. A word not here makes Invoke-{Engine}{Rest}{Word}: <c>claimIntoOrganization</c> is
+    /// Invoke-{Engine}IntoOrganizationClaim.
+    /// </summary>
+    private static readonly Dictionary<string, string> OperationIdVerbs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["create"] = "New", ["generate"] = "New", ["update"] = "Set", ["modify"] = "Set", ["set"] = "Set", ["refresh"] = "Update",
+        ["delete"] = "Remove", ["remove"] = "Remove", ["add"] = "Add", ["move"] = "Move", ["clone"] = "Copy", ["copy"] = "Copy",
+        ["combine"] = "Join", ["split"] = "Split", ["reboot"] = "Restart", ["restart"] = "Restart", ["shutdown"] = "Stop", ["stop"] = "Stop",
+        ["start"] = "Start", ["connect"] = "Connect", ["disconnect"] = "Disconnect", ["install"] = "Install", ["uninstall"] = "Uninstall",
+        ["lock"] = "Lock", ["unlock"] = "Unlock", ["enable"] = "Enable", ["disable"] = "Disable", ["publish"] = "Publish",
+        ["restore"] = "Restore", ["revoke"] = "Revoke", ["grant"] = "Grant", ["validate"] = "Test", ["wipe"] = "Clear",
+        ["approve"] = "Approve", ["reject"] = "Deny", ["deny"] = "Deny", ["send"] = "Send", ["reset"] = "Reset", ["import"] = "Import",
+        ["export"] = "Export", ["register"] = "Register", ["unregister"] = "Unregister", ["resume"] = "Resume", ["suspend"] = "Suspend",
+    };
+
+    /// <summary>The verb and noun an operationId names (see <see cref="OperationIdVerbs"/>), or null without one.</summary>
+    private static (string Verb, string Noun)? OperationIdName(JsonNode op, string engine)
+    {
+        if (op.Str("operationId") is not { Length: > 0 } id) return null;
+        var word = FirstWord(id);
+        var rest = id[word.Length..];
+        if (word.Length == 0 || rest.Length == 0 || !char.IsAsciiLetterUpper(rest[0])) return null;
+        // bulkUpdateOrganizationDevicesDetails: the verb after it, the batch word joining the noun (Set-...DevicesDetailsBulk).
+        var batch = "";
+        if (word is "bulk" or "batch" && FirstWord(rest) is { Length: > 0 } next && next.Length < rest.Length && OperationIdVerbs.ContainsKey(next))
+            (batch, word, rest) = (Naming.PascalCase(word), next, rest[next.Length..]);
+        // claimIntoOrganization, releaseFromOrganizationInventory: the noun without the preposition.
+        rest = Regex.Replace(rest, "^(Into|From|To|On|For)(?=[A-Z])", "");
+        return OperationIdVerbs.TryGetValue(word, out var verb) ? (verb, engine + rest + batch) : ("Invoke", engine + rest + Naming.PascalCase(word) + batch);
+    }
 
     private static readonly string[] KeyWords = ["id", "number", "identifier"];
 
@@ -159,7 +198,8 @@ public static partial class ProductDrafter
                 Candidate made;
                 try
                 {
-                    made = Make(source, document, spec.Label, product.Engine.Name, spec.RawService, spec.Service, null, null, "/" + string.Join("/", collection), null, spec.ApiVersion);
+                    var tag = op.Arr("tags") is { Count: > 0 } tags && tags[0].AsString() is { Length: > 0 } t ? Naming.PascalCase(t) : null;
+                    made = Make(source, document, spec.Label, product.EngineOf(source).Name, spec.RawService, spec.Service, tag, null, "/" + string.Join("/", collection), null, spec.ApiVersion);
                 }
                 catch (ArgumentException ex)
                 {
@@ -169,6 +209,9 @@ public static partial class ProductDrafter
                 var module = owner?.Module ?? made.Module;
                 var nouns = new[] { owner?.FinalNoun ?? made.DefaultNoun, made.CollisionNoun, made.PathNoun }
                     .OfType<string>().Select(n => n + suffix).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                // No resource of its own to be named after: the operationId names it, verb and all (checkinNetworkSmDevices).
+                if (owner is null && source.NounFromOperationId && OperationIdName(op, product.EngineOf(source).Name) is { } named)
+                    (verb, nouns) = (named.Verb, [named.Noun]);
                 string[] verbs = verb == "Set" ? ["Set", "Update"] : [verb];
 
                 var names = Names(path);
@@ -191,8 +234,8 @@ public static partial class ProductDrafter
                 {
                     var config = SwaggerTopLevel.DraftOperation(document, new SwaggerTopLevel.OperationRequest
                     {
-                        Path = path, Method = method, Module = module, Engine = product.Engine.Name, Area = owner?.Area ?? made.Area, Noun = noun, Verb = verb,
-                        ApiVersion = spec.ApiVersion, ServerVariableParams = source.ServerVariableParams, ServerPathOnly = source.ServerUrl == ServerUrlMode.PathOnly,
+                        Path = path, Method = method, Module = module, Engine = product.EngineOf(source).Name, Area = owner?.Area ?? made.Area, Noun = noun, Verb = verb,
+                        ApiVersion = spec.ApiVersion, ServerVariableParams = source.ServerVariableParams, Server = source.Server, ServerPathOnly = source.ServerUrl == ServerUrlMode.PathOnly,
                         Prefix = product.Prefix, QueryStyle = source.QueryParameters, HiddenQueryParameters = source.HiddenQueryParameters.Concat(source.OffsetParameters).ToList(),
                         Nested = source.NestedResources, SubjectParam = subject,
                     }, log);

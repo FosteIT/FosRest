@@ -78,4 +78,30 @@ public class ConnectorTests
         Assert.Equal([false, true], created);
         Assert.Equal(["https://open.test/a", "https://appliance.test/b"], http.Requests.Select(r => r.Url));
     }
+
+    [Fact]
+    public async Task A_session_can_skip_the_certificate_check_its_engine_keeps()
+    {
+        var http = new FakeHttp(_ => FakeHttp.Json("{}"));
+        var created = new List<bool>();
+        using var context = new FosRestContext(new FosRestContextOptions
+        {
+            Host = NullFosRestHost.Instance,
+            HttpClientFactory = skip => { created.Add(skip); return new HttpClient(http, disposeHandler: false); },
+        });
+        context.Engines.Register(new EngineConfig { Name = "Console", BaseUrl = "https://{console}", AuthScheme = AuthScheme.ApiKey, AuthHeaderName = "X-API-Key", AuthHeaderValueTemplate = "{0}" });
+
+        await context.Sessions.ConnectAsync("Console", new ConnectOptions { ApiKey = "k", BaseUrl = "https://192.168.1.1", SkipCertificateCheck = true });
+        await context.Client.SendAsync(new FosRestRequest { Engine = "Console", Resource = "/proxy/network/integration/v1/sites" });
+        Assert.True(context.Sessions.Get("Console")!.SkipCertificateCheck);
+
+        await context.Sessions.ConnectAsync("Console", new ConnectOptions { ApiKey = "k", BaseUrl = "https://api.test/v1/connector/consoles/abc" });
+        await context.Client.SendAsync(new FosRestRequest { Engine = "Console", Resource = "/proxy/network/integration/v1/sites" });
+
+        // Connecting and the request each take a client: the local session's skip the check, the connector's don't.
+        Assert.Equal([true, true, false, false], created);
+        Assert.Equal(["https://192.168.1.1/proxy/network/integration/v1/sites", "https://api.test/v1/connector/consoles/abc/proxy/network/integration/v1/sites"],
+            http.Requests.Select(r => r.Url));
+        Assert.False(context.Engines.TryGet("Console", out var config) && config.SkipCertificateCheck);
+    }
 }

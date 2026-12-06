@@ -60,11 +60,13 @@ public sealed class FosRestClient
         var uri = call.Uri;
 
         string? pageValue = null;
-        if (config.PageParamName is { Length: > 0 } pageParam)
+        var paging = config.PageParamName is { Length: > 0 };
+        var cursor = paging && config.PageValuePath.Count > 0;
+        if (paging && !cursor)
         {
-            // Always set explicitly, never left to the API's own default.
+            // Always set explicitly, never left to the API's own default. A cursor has nothing to start from.
             pageValue = config.PageStartValue.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            uri = UriTools.SetQueryParam(uri, pageParam, pageValue);
+            uri = UriTools.SetQueryParam(uri, config.PageParamName!, pageValue);
         }
 
         long itemCount = 0;
@@ -90,25 +92,40 @@ public sealed class FosRestClient
                 continue;
             }
 
-            if (pageValue is not null)
+            if (paging)
             {
                 var pageItems = Items(body, config, allowSingle: false);
                 foreach (var item in pageItems) yield return item;
                 itemCount += pageItems.Count;
 
-                var more = config.TotalCountPath.Count > 0
+                var more = cursor ? true
+                    : config.TotalCountPath.Count > 0
                     ? JsonPaths.TryGetInt64(JsonPaths.Get(body, config.TotalCountPath), out var total) && itemCount < total
                     : pageItems.Count > 0;
                 if (!more) yield break;
 
-                var next = config.PageValuePath.Count > 0
+                var next = cursor
                     ? JsonPaths.ToScalarString(JsonPaths.Get(body, config.PageValuePath))
-                    : (long.Parse(pageValue, System.Globalization.CultureInfo.InvariantCulture) + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
-                if (string.IsNullOrEmpty(next)) yield break;
+                    : (long.Parse(pageValue!, System.Globalization.CultureInfo.InvariantCulture) + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                if (string.IsNullOrEmpty(next) || next == pageValue) yield break;
 
                 pageValue = next;
                 uri = UriTools.SetQueryParam(uri, config.PageParamName!, pageValue);
                 call.Host.WriteVerbose($"Next page ({config.PageParamName}={pageValue}): {uri}");
+                continue;
+            }
+
+            // An offset and a grand total: raise the offset by what arrived until the total has (UniFi Network).
+            if (request.OffsetParameter is { Length: > 0 } offsetName && config.TotalCountPath.Count > 0
+                && JsonPaths.TryGetInt64(JsonPaths.Get(body, config.TotalCountPath), out var grandTotal))
+            {
+                var pageItems = Items(body, config, allowSingle: false);
+                foreach (var item in pageItems) yield return item;
+                itemCount += pageItems.Count;
+                if (pageItems.Count == 0 || itemCount >= grandTotal) yield break;
+                offset = (offset ?? QueryValue(uri, offsetName) ?? 0) + pageItems.Count;
+                uri = UriTools.SetQueryParam(uri, offsetName, offset.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                call.Host.WriteVerbose($"Next page ({offsetName}={offset}): {uri}");
                 continue;
             }
 
@@ -151,8 +168,12 @@ public sealed class FosRestClient
     {
         var call = await PrepareAsync(request, host, ct).ConfigureAwait(false);
         var response = await SendOnceAsync(call, call.Uri, ct).ConfigureAwait(false);
-        return response.Body;
+        return Result(response.Body, call.Config);
     }
+
+    /// <summary>The resource in a single response: what's at <see cref="EngineConfig.ResultPath"/>, else the body.</summary>
+    private static JsonNode? Result(JsonNode? body, EngineConfig config) =>
+        config.ResultPath.Count > 0 && body is JsonObject && JsonPaths.Get(body, config.ResultPath) is { } result ? result : body;
 
     /// <summary>The URL a request goes to, before paging parameters and any query-string credential.</summary>
     public static string BuildRequestUri(EngineConfig config, string resource, string? apiVersion)
@@ -187,6 +208,7 @@ public sealed class FosRestClient
 
         var token = request.AccessToken ?? await _context.Sessions.GetAccessTokenAsync(config.Name, host, ct).ConfigureAwait(false);
         if (_context.Sessions.GetBaseUrl(config.Name) is { } sessionBaseUrl) config = config with { BaseUrl = sessionBaseUrl };
+        if (_context.Sessions.SkipsCertificateCheck(config.Name)) config = config with { SkipCertificateCheck = true };
         if (config.BaseUrl.Contains('{') && !IsAbsolute(request.Resource))
             throw new FosRestException(
                 $"Engine '{config.Name}' has no host of its own ('{config.BaseUrl}'): connect with a base URL, e.g. https://yourcompany.example.com.");
@@ -313,7 +335,7 @@ public sealed class FosRestClient
         if (body is JsonArray bare) return [.. bare];
         if (!allowSingle) return [];
         if (config.EmptyCountPath.Count > 0 && JsonPaths.TryGetInt64(JsonPaths.Get(body, config.EmptyCountPath), out var count) && count == 0) return [];
-        return [body];
+        return Result(body, config) is JsonArray inner ? [.. inner] : [Result(body, config)];
     }
 
     private static JsonNode? Parse(string text)

@@ -33,14 +33,15 @@ public static partial class ProductDrafter
     /// </summary>
     private static void DraftModels(ProductDefinition product, IReadOnlyList<ModelSource> sources, DraftResult result)
     {
-        var itemsPaths = product.Engine.Definition?.ItemsPaths
-            ?? FosRest.Engine.BuiltInEngines.All.FirstOrDefault(e => string.Equals(e.Name, product.Engine.Name, StringComparison.OrdinalIgnoreCase))?.ItemsPaths
-            ?? ["value"];
         foreach (var (module, configs) in result.Modules)
         {
             var mine = configs.Select(c => sources.FirstOrDefault(s => ReferenceEquals(s.Config, c))).OfType<ModelSource>().ToList();
             if (mine.Count == 0) continue;
-            var builder = new ModelBuilder(itemsPaths);
+            // Where the module's engine finds a list's items (a module's resources share one engine).
+            var engine = mine[0].Config.Engine;
+            var config = product.FindEngine(engine)?.Definition
+                ?? FosRest.Engine.BuiltInEngines.All.FirstOrDefault(e => string.Equals(e.Name, engine, StringComparison.OrdinalIgnoreCase));
+            var builder = new ModelBuilder(config?.ItemsPaths ?? ["value"], config?.ResultPath);
             foreach (var s in mine)
             {
                 var name = ModelNameOf(s.Config);

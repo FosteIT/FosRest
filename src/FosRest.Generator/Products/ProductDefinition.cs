@@ -36,6 +36,16 @@ public sealed class ProductDefinition
 
     public required List<SourceDefinition> Sources { get; init; }
 
+    /// <summary>The engine a source's resources call: its own (<see cref="SourceDefinition.Engine"/>), else the product's.</summary>
+    public EngineReference EngineOf(SourceDefinition source) => source.Engine ?? Engine;
+
+    /// <summary>The product's engine and every source's own, by name - the definition, where one source defines it and others name it.</summary>
+    public EngineReference? FindEngine(string name) =>
+        new[] { Engine }.Concat(Sources.Select(s => s.Engine).OfType<EngineReference>())
+            .Where(e => string.Equals(e.Name, name, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(e => e.Definition is null)
+            .FirstOrDefault();
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true,
@@ -60,10 +70,21 @@ public sealed class SourceDefinition
 {
     public required SourceKind Kind { get; init; }
 
+    /// <summary>
+    /// This source's own engine, like the product's: a name or a definition. For a family whose APIs live on different
+    /// hosts or take different credentials - UniFi's cloud Site Manager beside the Network API every console serves.
+    /// </summary>
+    [JsonConverter(typeof(EngineReferenceConverter))]
+    public EngineReference? Engine { get; init; }
+
     /// <summary>The spec: a URL (downloaded into the product's api-docs folder) or a path relative to the product file.</summary>
     public string? Spec { get; init; }
     /// <summary>The downloaded spec's file name in api-docs.</summary>
     public string? CacheFile { get; init; }
+    /// <summary>
+    /// The spec's <c>{Service}</c>, e.g. <c>Network</c>. Default: each file's name for a folder of specs, else the product's name.
+    /// </summary>
+    public string? Service { get; init; }
     /// <summary>For <see cref="SourceKind.AzureCatalog"/>: the services to take (wildcards allowed). Null takes all.</summary>
     public List<string>? Services { get; init; }
 
@@ -72,6 +93,8 @@ public sealed class SourceDefinition
     public CrudConvention Convention { get; init; } = CrudConvention.Arm;
     /// <summary>Server URL variables kept as path placeholders instead of filled from their defaults.</summary>
     public List<string> ServerVariableParams { get; init; } = [];
+    /// <summary>Which of the spec's <c>servers</c> paths start with (0, the first, by default) - one whose path fits every host.</summary>
+    public int Server { get; init; }
     /// <summary>For <see cref="SourceKind.OpenApiTopLevel"/>: only collections with a POST.</summary>
     public bool RequirePost { get; init; }
     /// <summary>How an item path relates to its collection, besides <c>{list}/{id}</c>: e.g. <c>{list}/id/{id}</c>.</summary>

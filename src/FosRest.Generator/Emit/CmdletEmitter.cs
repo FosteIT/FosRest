@@ -24,7 +24,7 @@ internal static partial class CmdletEmitter
         string PathArgs(IEnumerable<string> pathParams) => string.Concat(pathParams.Select(p => $"this.{Naming.Identifier(p)}, "));
         // -WhatIf and -Confirm: what the cmdlet would change, and how.
         void ShouldProcess(IEnumerable<string> pathParams, string action) =>
-            w.Line($"if (!base.ShouldProcess(TargetOf({Naming.Literal(c.Noun)}{string.Concat(pathParams.Select(p => $", this.{Naming.Identifier(p)}"))}), {Naming.Literal(action)})) return Task.CompletedTask;");
+            w.Line($"if (!base.ShouldProcess(TargetOf({Naming.Literal(c.Noun)}{string.Concat(pathParams.Select(p => $", this.{Naming.Identifier(p)}"))}), {Naming.Literal(action)})) return global::System.Threading.Tasks.Task.CompletedTask;");
         const string Tail = "base.APIVersion, base.CancellationToken";
 
         foreach (var verb in r.Verbs)
@@ -42,7 +42,7 @@ internal static partial class CmdletEmitter
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
                     PathParameters(w, r.ListParams, null, r);
                     QueryParameters(w, r.ListQuery, null);
-                    w.Line().Open("protected override Task ProcessRecordAsync()");
+                    w.Line().Open("protected override global::System.Threading.Tasks.Task ProcessRecordAsync()");
                     w.Line($"var operations = {Client()};");
                     var listOnlyQuery = BuildQuery(w, r.ListQueryClass, r.ListQuery, "query");
                     w.Line($"return base.WriteListAsync(operations.List{m.JsonInfix(c, "List")}Async({PathArgs(r.ListParams)}{listOnlyQuery}{Tail}));");
@@ -62,7 +62,7 @@ internal static partial class CmdletEmitter
                     QueryParameters(w, r.ListQuery.Where(q => shared.Contains(q.Config.Param)), null);
                     QueryParameters(w, r.ListQuery.Where(q => !shared.Contains(q.Config.Param)), "\"List\"");
                     QueryParameters(w, r.GetQuery.Where(q => !shared.Contains(q.Config.Param) && !r.ListQuery.Any(l => l.Config.Param == q.Config.Param)), "\"Get\"");
-                    w.Line().Open("protected override Task ProcessRecordAsync()");
+                    w.Line().Open("protected override global::System.Threading.Tasks.Task ProcessRecordAsync()");
                     w.Line($"var operations = {Client()};");
                     w.Open("if (base.IsGetMode)");
                     // A get parameter named like a list one of another type has no property of its own; it is left out.
@@ -81,7 +81,7 @@ internal static partial class CmdletEmitter
                     w.Open($"public sealed class {cls} : FosRestListCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
                     PathParameters(w, r.ListParams, null, r);
-                    w.Line().Line($"protected override Task ProcessRecordAsync() => base.WriteListAsync({Client()}.List{m.JsonInfix(c, "List")}Async({PathArgs(r.ListParams)}base.Query, {Tail}));");
+                    w.Line().Line($"protected override global::System.Threading.Tasks.Task ProcessRecordAsync() => base.WriteListAsync({Client()}.List{m.JsonInfix(c, "List")}Async({PathArgs(r.ListParams)}base.Query, {Tail}));");
                     w.Close();
                     break;
 
@@ -92,7 +92,7 @@ internal static partial class CmdletEmitter
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
                     PathParameters(w, r.ListParams, null, r);
                     PathParameters(w, r.ItemParams.Where(p => !r.ListParams.Contains(p)), "\"Get\"", r);
-                    w.Line().Open("protected override Task ProcessRecordAsync()");
+                    w.Line().Open("protected override global::System.Threading.Tasks.Task ProcessRecordAsync()");
                     w.Line($"var operations = {Client()};");
                     w.Line("return base.IsGetMode");
                     w.Line($"    ? base.WriteGetAsync(operations.Get{m.JsonInfix(c, "Get")}Async({PathArgs(r.ItemParams)}base.Query, {Tail}))");
@@ -120,7 +120,7 @@ internal static partial class CmdletEmitter
                         if (id != p.Config.Param) w.Line($"[Alias({Naming.Literal(p.Config.Param)})]");
                         w.Line($"public {p.ParameterType} {id} {{ get; set; }}");
                     }
-                    w.Line().Open("protected override Task ProcessRecordAsync()");
+                    w.Line().Open("protected override global::System.Threading.Tasks.Task ProcessRecordAsync()");
                     ShouldProcess(pathParams, isNew ? "Create" : "Update");
                     w.Line($"var body = new {r.BodyClass}();");
                     foreach (var p in props)
@@ -140,7 +140,7 @@ internal static partial class CmdletEmitter
                     w.Open($"public sealed class {cls} : FosRestRemoveCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
                     PathParameters(w, r.ItemParams, null, r);
-                    w.Line().Open("protected override Task ProcessRecordAsync()");
+                    w.Line().Open("protected override global::System.Threading.Tasks.Task ProcessRecordAsync()");
                     ShouldProcess(r.ItemParams, "Remove");
                     w.Line($"return base.WriteRemoveAsync({Naming.Literal(c.Noun)}, {Client()}.DeleteAsync({PathArgs(r.ItemParams)}{Tail}));");
                     w.Close().Close();
@@ -205,10 +205,10 @@ internal static partial class CmdletEmitter
                 break;
         }
 
-        w.Line().Open("protected override Task ProcessRecordAsync()");
+        w.Line().Open("protected override global::System.Threading.Tasks.Task ProcessRecordAsync()");
         // -WhatIf: What if: Performing the operation "PUT" on target "TOPdesk /tas/api/incidents/id/x1/archive".
         var target = CodeWriter.PathExpression(op.PathTemplate, p => "this." + Naming.Identifier(p));
-        w.Line($"if (!base.ShouldProcess({Naming.Literal(c.Engine + " ")} + {target}, {Naming.Literal(op.Method)})) return Task.CompletedTask;");
+        w.Line($"if (!base.ShouldProcess({Naming.Literal(c.Engine + " ")} + {target}, {Naming.Literal(op.Method)})) return global::System.Threading.Tasks.Task.CompletedTask;");
         var bodyArg = "";
         switch (op.Body)
         {

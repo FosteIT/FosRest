@@ -98,9 +98,9 @@ public sealed class ModuleModel
         var resources = new List<ResourceModel>();
         foreach (var config in byNoun.Values)
         {
-            var property = Naming.Identifier(config.Noun.Length > config.Engine.Length && config.Noun.StartsWith(config.Engine, StringComparison.Ordinal)
-                ? config.Noun[config.Engine.Length..]
-                : config.Noun);
+            // Without the engine's name (TOPdeskIncident: Incident), else the product's (UniFiNetworkSite of engine UniFiConsole: NetworkSite).
+            var prefix = new[] { config.Engine, product.Name }.FirstOrDefault(p => config.Noun.Length > p.Length && config.Noun.StartsWith(p, StringComparison.Ordinal));
+            var property = Naming.Identifier(prefix is null ? config.Noun : config.Noun[prefix.Length..]);
             if (!char.IsUpper(property[0]) || !memberNames.Add(property))
             {
                 property = Naming.Identifier(config.Noun);
@@ -137,7 +137,7 @@ public sealed class ModuleModel
             Resources = resources,
             Operations = operations,
             Engines = engines,
-            EngineDefinitions = product.Engine.Definition is { } d && engines.Contains(d.Name, StringComparer.OrdinalIgnoreCase) ? [d] : [],
+            EngineDefinitions = engines.Select(e => product.FindEngine(e)?.Definition).OfType<FosRest.Engine.EngineConfig>().ToList(),
             Product = product,
             Models = models ?? [],
             ListResults = configs.SelectMany(c => (IEnumerable<string>?)c.Models?.Values ?? []).Where(t => t.StartsWith(ModelTypes.ListPrefix + ModelTypes.ModelPrefix, StringComparison.Ordinal))

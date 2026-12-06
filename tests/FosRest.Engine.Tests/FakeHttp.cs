@@ -39,6 +39,7 @@ internal sealed record RecordedRequest(HttpMethod Method, Uri Uri, Dictionary<st
     public string Url => Uri.ToString();
     public string Query(string name) =>
         System.Web.HttpUtility.ParseQueryString(Uri.Query)[name] ?? throw new KeyNotFoundException(name);
+    public string? QueryOrNull(string name) => System.Web.HttpUtility.ParseQueryString(Uri.Query)[name];
 }
 
 /// <summary>Collects warnings, so tests can assert them.</summary>

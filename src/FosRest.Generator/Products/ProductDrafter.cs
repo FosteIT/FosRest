@@ -243,15 +243,15 @@ public static partial class ProductDrafter
         ResourceConfig config;
         if (c.Source.Kind == SourceKind.OpenApiTopLevel)
         {
-            config = OpenApiTopLevel.Draft(c.Document, c.ItemPath!, c.ListPath, c.Module, product.Engine.Name, c.Area, c.FinalNoun, c.IdParam!,
+            config = OpenApiTopLevel.Draft(c.Document, c.ItemPath!, c.ListPath, c.Module, product.EngineOf(c.Source).Name, c.Area, c.FinalNoun, c.IdParam!,
                 c.ApiVersion ?? "v1.0", product.Prefix, log);
         }
         else
         {
             config = SwaggerTopLevel.Draft(c.Document, new SwaggerTopLevel.DraftRequest
             {
-                ItemPath = c.ItemPath, ListPath = c.ListPath, Module = c.Module, Engine = product.Engine.Name, Area = c.Area, Noun = c.FinalNoun,
-                IdParam = c.IdParam, ApiVersion = c.ApiVersion, Convention = c.Source.Convention, ServerVariableParams = c.Source.ServerVariableParams,
+                ItemPath = c.ItemPath, ListPath = c.ListPath, Module = c.Module, Engine = product.EngineOf(c.Source).Name, Area = c.Area, Noun = c.FinalNoun,
+                IdParam = c.IdParam, ApiVersion = c.ApiVersion, Convention = c.Source.Convention, ServerVariableParams = c.Source.ServerVariableParams, Server = c.Source.Server,
                 ServerPathOnly = c.Source.ServerUrl == ServerUrlMode.PathOnly, QueryStyle = c.Source.QueryParameters, HiddenQueryParameters = c.Source.HiddenQueryParameters,
                 OffsetParameters = c.Source.OffsetParameters,
                 Prefix = product.Prefix,
@@ -270,7 +270,7 @@ public static partial class ProductDrafter
     private static async Task<List<Candidate>> DiscoverAsync(ProductDefinition product, SourceDefinition source, DraftOptions options, DraftResult result, List<SpecFile> specs, CancellationToken ct)
     {
         var cacheDir = options.SpecCacheDirectory ?? Path.Combine(options.ProductDirectory, "api-docs");
-        var engine = product.Engine.Name;
+        var engine = product.EngineOf(source).Name;
 
         if (source.Kind == SourceKind.AzureCatalog)
         {
@@ -310,7 +310,7 @@ public static partial class ProductDrafter
             var all = new List<Candidate>();
             foreach (var file in files)
             {
-                var rawService = Path.GetFileNameWithoutExtension(file).Split('_')[0];
+                var rawService = source.Service ?? Path.GetFileNameWithoutExtension(file).Split('_')[0];
                 try
                 {
                     all.AddRange(FromSwagger(SpecLoader.Load(file), file, source, engine, rawService, Naming.PascalCase(rawService), source.ApiVersion, result, specs));
@@ -326,7 +326,7 @@ public static partial class ProductDrafter
         var document = SpecLoader.Load(path);
 
         if (source.Kind == SourceKind.SwaggerTopLevel)
-            return FromSwagger(document, path, source, engine, product.Name, product.Name, source.ApiVersion, result, specs);
+            return FromSwagger(document, path, source, engine, source.Service ?? product.Name, Naming.PascalCase(source.Service ?? product.Name), source.ApiVersion, result, specs);
 
         var found = new List<Candidate>();
         foreach (var p in OpenApiTopLevel.Discover(document).Where(p => p.HasItemPath && (!source.RequirePost || p.HasPost) && PathFilter.Keep(source, $"{p.Path}/{{{p.ItemIdParam}}}", p.Path)))
@@ -354,7 +354,7 @@ public static partial class ProductDrafter
             if (!PathFilter.Keep(source, c.ItemPath, c.ListPath)) continue;
             try
             {
-                var tag = source.Module.Contains("{Tag}", StringComparison.Ordinal) ? Tag(document, c) : null;
+                var tag = new[] { source.Module, source.Noun, source.CollisionNoun, source.Area }.Any(t => t?.Contains("{Tag}", StringComparison.Ordinal) == true) ? Tag(document, c) : null;
                 found.Add(Make(source, document, label, engine, rawService, service, tag, c.ItemPath, c.ListPath, c.IdParam, apiVersion));
             }
             catch (ArgumentException ex)
@@ -383,7 +383,7 @@ public static partial class ProductDrafter
 
         var isFixed = source.Nouns.TryGetValue(listPath, out var fixedNoun) || (itemPath is not null && source.Nouns.TryGetValue(itemPath, out fixedNoun));
         var noun = isFixed ? fixedNoun!
-            : source.NounFromOperationId ? OperationIdNoun(document, engine, itemPath, listPath) ?? Expand(source.Noun) : Expand(source.Noun);
+            : source.NounFromOperationId ? OperationIdNoun(document, engine, itemPath, listPath, english) ?? Expand(source.Noun) : Expand(source.Noun);
         var pathNoun = nested && !isFixed && source.Noun.Contains("{Parent}", StringComparison.Ordinal) ? Expand(source.Noun.Replace("{Parent}", "{Path}")) : null;
         return new Candidate
         {
@@ -447,7 +447,7 @@ public static partial class ProductDrafter
     /// A noun from the spec's own operationIds, unique by construction: the item path's get/put/delete operationId
     /// without its verb, or the list path's get/post operationId singularized.
     /// </summary>
-    private static string? OperationIdNoun(JsonObject document, string engine, string? itemPath, string listPath)
+    private static string? OperationIdNoun(JsonObject document, string engine, string? itemPath, string listPath, bool english)
     {
         var paths = document.Obj("paths");
         static string Strip(string id, string verbs) => System.Text.RegularExpressions.Regex.Replace(id, $"^({verbs})", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -460,7 +460,7 @@ public static partial class ProductDrafter
         }
         foreach (var verb in new[] { "get", "post" })
         {
-            if (paths.Prop(listPath).Prop(verb).Str("operationId") is { Length: > 0 } id) return engine + Naming.Singular(Strip(id, "get|create"));
+            if (paths.Prop(listPath).Prop(verb).Str("operationId") is { Length: > 0 } id) return engine + Naming.Singular(Strip(id, "get|create"), english);
         }
         return null;
     }

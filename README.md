@@ -90,6 +90,16 @@ Changes from the PowerShell engine:
   database; `factory.Reset("acme")` after a change). A name no source knows fails - there is no fallback to another
   connection. Server defaults: 100 s timeout, 3 retries with short waits, and no device code sign-in (nobody is there
   to enter the code). Which customers a user may reach is the app's to check before `For(...)`.
+- A family whose APIs live in different places: a source can name an `engine` of its own (UniFi's cloud Site Manager
+  beside the Network API every console serves - `Connect-FosUniFi` and `Connect-FosUniFiConsole` in one module), a
+  `server` from its spec's list (the one whose path fits every host), and a `service` for `{Service}` in its nouns.
+- Envelopes and paging: an engine's `resultPath` (Cloudflare's `result`) unwraps a get's, create's or update's answer,
+  and the typed models are drafted from what's inside. Cursor paging (`pageValuePath`, UniFi's `nextToken`) starts
+  without a cursor; a list with an offset parameter and a `totalCountPath` pages by raising the offset (UniFi Network).
+- `Connect-...  -SkipCertificateCheck` skips TLS validation for that session only - a device on a self-signed certificate,
+  while other sessions of the engine keep validating.
+- `"nounFromOperationId": true` (Meraki) names writes with no resource of their own after their operationId, verb and all:
+  `rebootDevice` → `Restart-FosMerakiDevice`, `checkinNetworkSmDevices` → `Invoke-FosMerakiNetworkSmDevicesCheckin`.
 - `Get-Help` works for every cmdlet through a MAML help file (`en-US/<assembly>.dll-Help.xml`), written from the cmdlets' attributes and doc comments by `fosrest help-file`: for generated modules on every build, for FosRest.Engine by `tools/Update-EngineHelp.ps1` (a test fails while it is out of date).
 
 ## How it works

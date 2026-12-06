@@ -76,6 +76,8 @@ public abstract class ConnectSessionCmdletBase : CredentialCmdletBase
     [Parameter] public string? DeviceCodeUrl { get; set; }
     /// <summary><para type="description">This session's base URL, for APIs where every customer has their own host, e.g. https://yourcompany.topdesk.net.</para></summary>
     [Parameter] public string? BaseUrl { get; set; }
+    /// <summary><para type="description">Don't validate this session's TLS certificates, for a device on a self-signed certificate, e.g. a UniFi console on its local address.</para></summary>
+    [Parameter] public SwitchParameter SkipCertificateCheck { get; set; }
     /// <summary><para type="description">For auth scheme Custom; defaults to the engine's.</para></summary>
     [Parameter] public string? AuthPluginName { get; set; }
     /// <summary><para type="description">For auth scheme Custom: passed untouched to the plugin's -Login.</para></summary>
@@ -88,6 +90,7 @@ public abstract class ConnectSessionCmdletBase : CredentialCmdletBase
         var options = BuildOptions(MyInvocation.BoundParameters.ContainsKey(nameof(AuthScheme)) ? AuthScheme : null);
         options.DeviceCodeUrl = DeviceCodeUrl;
         options.BaseUrl = BaseUrl;
+        options.SkipCertificateCheck = SkipCertificateCheck;
         options.AuthPluginName = AuthPluginName;
         options.PluginParameters = PluginParams;
         var session = await FosRest.Sessions.ConnectAsync(TargetEngine, options, EngineHost, CancellationToken);
