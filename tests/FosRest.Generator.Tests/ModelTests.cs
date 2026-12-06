@@ -149,6 +149,9 @@ public class ModelTests
         Assert.Empty(m.Warnings);
         var ticket = m.Resources.Single(r => r.Config.Noun == "TOPdeskTicket");
 
+        // Dependency injection makes one per connection.
+        Assert.Contains("public sealed partial class TOPdeskClient : IFosRestClient<TOPdeskClient>", ClientEmitter.Client(m));
+        Assert.Contains("public static TOPdeskClient Create(FosRestContext context, IFosRestHost? host = null)", ClientEmitter.Client(m));
         var client = ClientEmitter.Resource(m, ticket);
         Assert.Contains("public IAsyncEnumerable<global::Fos.TOPdesk.Models.Ticket> ListAsync(", client);
         Assert.Contains("FosRestModels.ToModels(ListJsonAsync(apiVersion, cancellationToken), global::Fos.TOPdesk.Models.TOPdeskJsonContext.Default.TicketModel, cancellationToken)", client);

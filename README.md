@@ -73,6 +73,23 @@ Changes from the PowerShell engine:
   a string was promised. An answer that still doesn't fit is a `FosRestException` naming the model and the JSON path.
   The models are a reviewable file of their own (`ResourceConfig/Models/<Module>.json`); serialization is source-generated,
   so trimmed and AOT apps work. Cmdlets are unaffected - they show the JSON as PowerShell objects.
+- ASP.NET Core and other hosts: `FosRest.Extensions.DependencyInjection` gives every generated client named connections -
+  one host and account each, so one app can serve one TOPdesk or a TOPdesk per customer:
+
+  ```csharp
+  // One: inject TOPdeskClient.
+  builder.Services.AddFosRest().AddClient<TOPdeskClient>(builder.Configuration.GetSection("TOPdesk"));
+  // One per customer ("TOPdesk:Customers:acme:BaseUrl", ":Username", ":Password"): inject IFosRestClientFactory<TOPdeskClient>.
+  builder.Services.AddFosRest().AddClient<TOPdeskClient>().AddConnections(builder.Configuration.GetSection("TOPdesk:Customers"));
+  var incident = await topdesk.For("acme").Incident.GetAsync(id);
+  ```
+
+  Each connection has a `FosRestContext` of its own, so sessions never cross; all share `IHttpClientFactory`'s
+  connections and log to `ILogger` tagged with the connection. Credentials are read when a connection is first used,
+  again after a configuration reload, and from a source of your own (`IFosRestConnectionSource`, e.g. a customer
+  database; `factory.Reset("acme")` after a change). A name no source knows fails - there is no fallback to another
+  connection. Server defaults: 100 s timeout, 3 retries with short waits, and no device code sign-in (nobody is there
+  to enter the code). Which customers a user may reach is the app's to check before `For(...)`.
 - `Get-Help` works for every cmdlet through a MAML help file (`en-US/<assembly>.dll-Help.xml`), written from the cmdlets' attributes and doc comments by `fosrest help-file`: for generated modules on every build, for FosRest.Engine by `tools/Update-EngineHelp.ps1` (a test fails while it is out of date).
 
 ## How it works

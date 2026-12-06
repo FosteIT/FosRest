@@ -13,6 +13,7 @@ public sealed class SessionManager
 
     private readonly FosRestContext _context;
     private readonly ConcurrentDictionary<string, Session> _sessions = new(StringComparer.OrdinalIgnoreCase);
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _connecting = new(StringComparer.OrdinalIgnoreCase);
 
     internal SessionManager(FosRestContext context) => _context = context;
 
@@ -32,6 +33,10 @@ public sealed class SessionManager
                 "(set the auth scheme to OAuth2RefreshToken explicitly to require one instead).");
             scheme = AuthScheme.OAuth2DeviceCode;
         }
+        if (scheme == AuthScheme.OAuth2DeviceCode && !_context.Options.Interactive)
+            throw new FosRestException(
+                $"Engine '{config.Name}' would need a device code sign-in, and no one is here to enter the code: this context isn't interactive. " +
+                "Connect with a refresh token, client credentials or another scheme.");
 
         var session = new Session { Engine = config.Name, AuthScheme = scheme, BaseUrl = NormalizeBaseUrl(options.BaseUrl) };
         var http = _context.GetHttpClient(config.SkipCertificateCheck);
@@ -132,6 +137,23 @@ public sealed class SessionManager
 
     public bool IsConnected(string engine) => _sessions.ContainsKey(engine);
 
+    /// <summary>The context's <see cref="FosRestContextOptions.Connector"/>'s options, connected once however many requests wait.</summary>
+    private async Task ConnectOnDemandAsync(string engine, IFosRestHost? host, CancellationToken ct)
+    {
+        var gate = _connecting.GetOrAdd(engine, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_sessions.ContainsKey(engine)) return;
+            var options = await _context.Options.Connector!(engine, ct).ConfigureAwait(false);
+            if (options is not null) await ConnectAsync(engine, options, host, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
     /// <summary>The base URL the engine's session was connected with, or null to use the engine's own.</summary>
     public string? GetBaseUrl(string engine) => _sessions.TryGetValue(engine, out var s) ? s.BaseUrl : null;
 
@@ -153,6 +175,7 @@ public sealed class SessionManager
     /// </summary>
     public async Task<string?> GetAccessTokenAsync(string engine, IFosRestHost? host = null, CancellationToken ct = default)
     {
+        if (!_sessions.ContainsKey(engine) && _context.Options.Connector is not null) await ConnectOnDemandAsync(engine, host, ct).ConfigureAwait(false);
         if (!_sessions.TryGetValue(engine, out var session))
         {
             if (_context.Engines.TryGet(engine, out var config) && config.AuthScheme == AuthScheme.None) return null;

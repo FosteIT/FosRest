@@ -14,7 +14,7 @@ internal static class ClientEmitter
         var w = new CodeWriter();
         w.Line(CodeWriter.Header).Line("using FosRest.Engine;").Line().Line($"namespace {m.ClientNamespace};").Line();
         w.Doc($"Client for {Naming.XmlDoc(m.ModuleName)}: {m.Resources.Count} resource(s) on engine(s) {Naming.XmlDoc(string.Join(", ", m.Engines))}.");
-        w.Open($"public sealed partial class {m.ClientClass}");
+        w.Open($"public sealed partial class {m.ClientClass} : IFosRestClient<{m.ClientClass}>");
 
         w.Doc("Creates a client. Without a context it uses the process-wide one, where sessions from Connect cmdlets and other clients live.");
         w.Open($"public {m.ClientClass}(FosRestContext? context = null, IFosRestHost? host = null)");
@@ -23,6 +23,8 @@ internal static class ClientEmitter
         if (m.Operations.Count > 0) w.Line($"Operations = new {m.OperationsClass}(this);");
         w.Close().Line();
 
+        w.Doc("A client calling through <paramref name=\"context\"/>: what dependency injection makes one per connection with.");
+        w.Line($"public static {m.ClientClass} Create(FosRestContext context, IFosRestHost? host = null) => new(context ?? throw new ArgumentNullException(nameof(context)), host);").Line();
         w.Line("public FosRestContext Context { get; }")
          .Doc("Where verbose, warning and sign-in messages go; null for the context's default.")
          .Line("public IFosRestHost? Host { get; }").Line();

@@ -21,6 +21,26 @@ public sealed class FosRestContextOptions
     public TimeSpan DefaultThrottleDelay { get; init; } = TimeSpan.FromSeconds(300);
     /// <summary>Wait after a 504. Default 60 seconds.</summary>
     public TimeSpan GatewayTimeoutDelay { get; init; } = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// The HttpClient for each request, given whether the engine skips the certificate check - e.g. from
+    /// <c>IHttpClientFactory</c>, which then owns the connections, timeout and handlers. Overrides <see cref="Handler"/>
+    /// and <see cref="Timeout"/>; the context disposes nothing it got from here.
+    /// </summary>
+    public Func<bool, HttpClient>? HttpClientFactory { get; init; }
+
+    /// <summary>
+    /// Connects on demand: when a request needs an engine that has no session, the engine's connect options come from
+    /// here (null: none, the request fails as it would without). For contexts that hold one connection each - a
+    /// customer's TOPdesk - so credentials are read only when first needed, and again after a disconnect.
+    /// </summary>
+    public Func<string, CancellationToken, ValueTask<ConnectOptions?>>? Connector { get; init; }
+
+    /// <summary>
+    /// Whether a person may be asked to sign in (device code). Off for servers: connecting that would need it fails
+    /// instead of waiting for someone to enter a code. Default true.
+    /// </summary>
+    public bool Interactive { get; init; } = true;
 }
 
 /// <summary>
@@ -65,7 +85,8 @@ public sealed class FosRestContext : IDisposable
 
     /// <summary>The shared HttpClient, or the one that accepts any server certificate.</summary>
     public HttpClient GetHttpClient(bool skipCertificateCheck) =>
-        skipCertificateCheck ? _insecureClient.Value : _secureClient.Value;
+        _options.HttpClientFactory is { } factory ? factory(skipCertificateCheck)
+        : skipCertificateCheck ? _insecureClient.Value : _secureClient.Value;
 
     private HttpClient CreateClient(bool skipCertificateCheck)
     {
