@@ -91,6 +91,12 @@ public sealed class SourceDefinition
     /// </summary>
     public bool NestedResources { get; init; }
     /// <summary>
+    /// A cmdlet for every other write too - actions (<c>/incidents/id/{id}/archive</c>: <c>Invoke-FosTOPdeskIncidentArchive</c>),
+    /// uploads, links, a PATCH beside a resource's PUT - whatever New/Set/Remove don't cover. SwaggerTopLevel sources
+    /// only. <see cref="Verbs"/> switches them like a verb: <c>Operations</c>.
+    /// </summary>
+    public bool OperationCmdlets { get; init; }
+    /// <summary>
     /// The online documentation for cmdlets whose operations have no <c>externalDocs</c>, e.g.
     /// <c>https://developers.topdesk.com/explorer/?page={Service}</c>. <c>{Service}</c> is the spec file's name.
     /// </summary>

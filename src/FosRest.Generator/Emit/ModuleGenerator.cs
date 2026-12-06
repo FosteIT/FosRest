@@ -59,6 +59,14 @@ public static class ModuleGenerator
                 Write(Path.Combine(clientDir, area, r.OperationsClass + ".cs"), ClientEmitter.Resource(m, r));
                 Write(Path.Combine(psDir, area, Naming.Identifier(r.Config.Noun) + ".Commands.cs"), CmdletEmitter.Resource(m, r));
             }
+            if (m.Operations.Count > 0) Write(Path.Combine(clientDir, m.OperationsClass + ".cs"), ClientEmitter.OperationsRoot(m));
+            foreach (var o in m.Operations)
+            {
+                var area = SafeArea(o.Config.Area);
+                var file = Naming.Identifier(o.Operation.Verb + o.Config.Noun);
+                Write(Path.Combine(clientDir, area, "Operations", file + ".cs"), ClientEmitter.Operation(m, o));
+                Write(Path.Combine(psDir, area, "Operations", file + ".Command.cs"), CmdletEmitter.Operation(m, o));
+            }
             projects.Add(Path.GetRelativePath(outDir, Path.Combine(clientDir, m.ClientProject + ".csproj")));
             projects.Add(Path.GetRelativePath(outDir, Path.Combine(psDir, m.PowerShellAssembly + ".csproj")));
         }

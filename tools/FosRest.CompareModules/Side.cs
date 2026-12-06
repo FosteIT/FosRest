@@ -25,7 +25,8 @@ public sealed class Side : IDisposable
         _runspace = RunspaceFactory.CreateRunspace(iss);
         _runspace.Open();
         using var ps = PowerShell.Create(_runspace);
-        ps.AddScript("$ErrorActionPreference = 'Stop'; $WarningPreference = 'Continue'\n" + setupScript);
+        // No prompts: the new Remove cmdlets ask for confirmation by default (ConfirmImpact High), and there is no one to answer.
+        ps.AddScript("$ErrorActionPreference = 'Stop'; $WarningPreference = 'Continue'; $ConfirmPreference = 'None'\n" + setupScript);
         ps.Invoke();
         if (ps.HadErrors) throw new InvalidOperationException($"{label} setup failed: {string.Join("; ", ps.Streams.Error)}");
     }

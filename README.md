@@ -54,6 +54,17 @@ Changes from the PowerShell engine:
 - An engine with auth scheme `None` works without `Connect-FosRestSession`.
 - An error response with no configured message path reports its raw body.
 - `Connect-FosRestSession` also takes `-Credential` for Basic auth, and `-PassThru`.
+- Every cmdlet that changes something takes `-WhatIf` and `-Confirm`: generated New, Set and Remove, operation cmdlets,
+  and `Invoke-FosRestRequest`/`Invoke-<Engine>Request` for anything but a GET. Remove (and any DELETE) asks first;
+  `-Confirm:$false` or `$ConfirmPreference = 'None'` skips that.
+- Operation cmdlets: with `"operationCmdlets": true` on a Swagger source, every write the resources' New/Set/Remove
+  don't send gets a cmdlet too - actions (`/incidents/id/{id}/archive` → `Invoke-FosTOPdeskIncidentArchive -Id`, `/reject`
+  → `Deny-...`, `/copy` → `Copy-...`), uploads, links, a PATCH beside a PUT (`Update-...`). On the client:
+  `client.Operations.InvokeIncidentArchiveAsync(...)`. `"Operations"` in a source's `verbs` switches them like a verb.
+- `fosrest build --verbs <Get,New,Set,Remove,Operations|*>` overrides every source's verbs, so a product kept read-only
+  can still be built with its writes into another folder.
+- File uploads: a request body can be a `FosRestMultipartBody` of fields and `FosRestFile`s (bytes, a stream, or a path read
+  when sent); generated upload cmdlets take file paths.
 - `Get-Help` works for every cmdlet through a MAML help file (`en-US/<assembly>.dll-Help.xml`), written from the cmdlets' attributes and doc comments by `fosrest help-file`: for generated modules on every build, for FosRest.Engine by `tools/Update-EngineHelp.ps1` (a test fails while it is out of date).
 
 ## How it works

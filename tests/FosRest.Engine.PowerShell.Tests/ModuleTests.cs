@@ -137,6 +137,20 @@ public class ModuleTests(ApiFixture api) : IClassFixture<ApiFixture>
     }
 
     [Fact]
+    public void WhatIf_sends_nothing_but_a_get()
+    {
+        var name = Unique("WhatIf");
+        var result = Run($$"""
+            Register-FosRestEngine -Name {{name}} -BaseUrl $Base -ErrorMessagePath error,message
+            # /fail answers 400, so a POST that went out would throw.
+            Invoke-FosRestRequest -Engine {{name}} -Post -Resource fail -Body '{}' -WhatIf; 'not sent'
+            Invoke-FosRestRequest -Engine {{name}} -Delete -Resource fail -WhatIf; 'not deleted'
+            (Invoke-FosRestRequest -Engine {{name}} -Get -Resource whoami -WhatIf).auth -eq ''
+            """);
+        Assert.Equal(["not sent", "not deleted", true], result.Output.Select(o => o.BaseObject));
+    }
+
+    [Fact]
     public void Post_sends_objects_as_json()
     {
         var name = Unique("Post");

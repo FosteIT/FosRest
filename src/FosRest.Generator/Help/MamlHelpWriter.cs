@@ -66,6 +66,13 @@ public static partial class MamlHelpWriter
         var typeDoc = docs.ForType(type);
 
         var parameters = Parameters(type, docs);
+        if (Named<bool>(cmdletAttribute, "SupportsShouldProcess"))
+        {
+            // Common parameters PowerShell adds itself, so no property declares them; help lists them as platyPS does.
+            Dictionary<string, Usage> All() => new() { [AllSets] = new Usage(false, null, "False") };
+            parameters.Add(new ParameterDoc("WhatIf", "SwitchParameter", true, false, "Shows what the cmdlet would do - the request it would send - without doing it.", ["wi"], [], null, All()));
+            parameters.Add(new ParameterDoc("Confirm", "SwitchParameter", true, false, "Asks for confirmation before doing it.", ["cf"], [], null, All()));
+        }
         var sets = parameters.SelectMany(p => p.Sets.Keys).Where(s => s != AllSets).Distinct().ToList();
         if (sets.Count == 0) sets.Add(AllSets);
         sets = sets.OrderBy(s => s == defaultSet ? 0 : 1).ThenBy(s => s, StringComparer.Ordinal).ToList();

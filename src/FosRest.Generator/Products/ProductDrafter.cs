@@ -40,6 +40,8 @@ public sealed class DraftResult
     public List<DraftFailure> DraftFailures { get; } = [];
     public List<NounCollision> Collisions { get; } = [];
     public int CandidateCount { get; set; }
+    /// <summary>How many of the configs are operation cmdlets (<see cref="ResourceConfig.Operation"/>).</summary>
+    public int OperationCount { get; set; }
 }
 
 public sealed class DraftOptions
@@ -58,19 +60,25 @@ public sealed class DraftOptions
     public DuplicateNounRule? DuplicateNouns { get; init; }
     /// <summary>Draft every candidate, duplicate nouns included - for comparing against another generator, not for building.</summary>
     public bool KeepDuplicates { get; init; }
+    /// <summary>
+    /// Overrides every source's <see cref="SourceDefinition.Verbs"/>: <c>["*"]</c> for everything the spec supports, so a
+    /// read-only product can still be built with its writes into another folder.
+    /// </summary>
+    public IReadOnlyList<string>? Verbs { get; init; }
     public int Parallelism { get; init; } = Environment.ProcessorCount;
     public IDraftLog Log { get; init; } = ConsoleDraftLog.Instance;
 }
 
 /// <summary>Turns a product definition into resource configs: discovery, nouns, cross-service collision resolution, drafting.</summary>
-public static class ProductDrafter
+public static partial class ProductDrafter
 {
     public static async Task<DraftResult> DraftAsync(ProductDefinition product, DraftOptions options, CancellationToken ct = default)
     {
         var result = new DraftResult();
         var candidates = new List<Candidate>();
+        var specs = new List<SpecFile>();
         foreach (var source in product.Sources)
-            candidates.AddRange(await DiscoverAsync(product, source, options, result, ct));
+            candidates.AddRange(await DiscoverAsync(product, source, options, result, specs, ct));
         result.CandidateCount = candidates.Count;
 
         var deduped = Deduplicate(candidates, options.DuplicateNouns);
@@ -88,7 +96,7 @@ public static class ProductDrafter
         var order = deduped.Select((c, i) => (c, i)).ToDictionary(x => x.c, x => x.i);
         await Parallel.ForEachAsync(deduped, new ParallelOptions { MaxDegreeOfParallelism = options.Parallelism, CancellationToken = ct }, (c, _) =>
         {
-            try { drafted[c] = Draft(product, c, options.Log); }
+            try { drafted[c] = Draft(product, c, options); }
             catch (Exception ex) when (ex is InvalidDataException or ArgumentException or InvalidOperationException)
             {
                 failures.Add((order[c], new DraftFailure(c.Module, c.FinalNoun, c.ItemPath ?? c.ListPath, ex.Message)));
@@ -102,6 +110,17 @@ public static class ProductDrafter
             if (!drafted.TryGetValue(c, out var config)) continue;
             if (!result.Modules.TryGetValue(c.Module, out var list)) result.Modules[c.Module] = list = [];
             list.Add(config);
+        }
+
+        var withOperations = specs.Where(s => VerbsOf(s.Source, options) is not { } verbs || verbs.Contains("Operations", StringComparer.OrdinalIgnoreCase)).ToList();
+        if (withOperations.Count > 0)
+        {
+            foreach (var config in DraftOperations(product, withOperations, drafted, options, result))
+            {
+                if (!result.Modules.TryGetValue(config.Module, out var list)) result.Modules[config.Module] = list = [];
+                list.Add(config);
+                result.OperationCount++;
+            }
         }
         return result;
     }
@@ -209,8 +228,13 @@ public static class ProductDrafter
         config.DocsUrl = operations.Values.Select(op => op.Obj("externalDocs").Str("url")).FirstOrDefault(u => !string.IsNullOrEmpty(u));
     }
 
-    private static ResourceConfig Draft(ProductDefinition product, Candidate c, IDraftLog log)
+    /// <summary>The verbs a source's cmdlets are limited to: the override's, else its own. Null: all.</summary>
+    internal static IReadOnlyList<string>? VerbsOf(SourceDefinition source, DraftOptions options) =>
+        options.Verbs is { } o ? (o.Contains("*") ? null : o) : source.Verbs;
+
+    private static ResourceConfig Draft(ProductDefinition product, Candidate c, DraftOptions options)
     {
+        var log = options.Log;
         ResourceConfig config;
         if (c.Source.Kind == SourceKind.OpenApiTopLevel)
         {
@@ -230,7 +254,7 @@ public static class ProductDrafter
             }, log);
         }
 
-        if (c.Source.Verbs is { } verbs) config.Verbs = config.Verbs.Where(v => verbs.Contains(v, StringComparer.OrdinalIgnoreCase)).ToList();
+        if (VerbsOf(c.Source, options) is { } verbs) config.Verbs = config.Verbs.Where(v => verbs.Contains(v, StringComparer.OrdinalIgnoreCase)).ToList();
         AddDocs(config, c.Document, c.ItemPath, c.ListPath);
         config.DocsUrl ??= c.Source.DocsUrl?.Replace("{Service}", Uri.EscapeDataString(c.Service), StringComparison.Ordinal);
         foreach (var p in config.Properties.Where(p => c.Source.RequiredForNew.Contains(p.JsonName, StringComparer.OrdinalIgnoreCase)))
@@ -238,7 +262,7 @@ public static class ProductDrafter
         return config;
     }
 
-    private static async Task<List<Candidate>> DiscoverAsync(ProductDefinition product, SourceDefinition source, DraftOptions options, DraftResult result, CancellationToken ct)
+    private static async Task<List<Candidate>> DiscoverAsync(ProductDefinition product, SourceDefinition source, DraftOptions options, DraftResult result, List<SpecFile> specs, CancellationToken ct)
     {
         var cacheDir = options.SpecCacheDirectory ?? Path.Combine(options.ProductDirectory, "api-docs");
         var engine = product.Engine.Name;
@@ -257,7 +281,7 @@ public static class ProductDrafter
                 {
                     var local = await SpecSource.ResolveAsync(file.RawUrl, cacheDir, file.CacheFileName, options.Update, options.Log.Info, token);
                     var service = Naming.PascalCase(file.Service);
-                    perFile[i] = FromSwagger(SpecLoader.Load(local), file.Path, source, engine, file.Service, service, file.Version, result);
+                    perFile[i] = FromSwagger(SpecLoader.Load(local), file.Path, source, engine, file.Service, service, file.Version, result, specs);
                 }
                 catch (Exception ex) when (ex is IOException or HttpRequestException or System.Text.Json.JsonException or InvalidDataException)
                 {
@@ -284,7 +308,7 @@ public static class ProductDrafter
                 var rawService = Path.GetFileNameWithoutExtension(file).Split('_')[0];
                 try
                 {
-                    all.AddRange(FromSwagger(SpecLoader.Load(file), file, source, engine, rawService, Naming.PascalCase(rawService), source.ApiVersion, result));
+                    all.AddRange(FromSwagger(SpecLoader.Load(file), file, source, engine, rawService, Naming.PascalCase(rawService), source.ApiVersion, result, specs));
                 }
                 catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidDataException or YamlDotNet.Core.YamlException)
                 {
@@ -297,7 +321,7 @@ public static class ProductDrafter
         var document = SpecLoader.Load(path);
 
         if (source.Kind == SourceKind.SwaggerTopLevel)
-            return FromSwagger(document, path, source, engine, product.Name, product.Name, source.ApiVersion, result);
+            return FromSwagger(document, path, source, engine, product.Name, product.Name, source.ApiVersion, result, specs);
 
         var found = new List<Candidate>();
         foreach (var p in OpenApiTopLevel.Discover(document).Where(p => p.HasItemPath && (!source.RequirePost || p.HasPost) && PathFilter.Keep(source, $"{p.Path}/{{{p.ItemIdParam}}}", p.Path)))
@@ -314,8 +338,11 @@ public static class ProductDrafter
         return found;
     }
 
-    private static List<Candidate> FromSwagger(JsonObject document, string label, SourceDefinition source, string engine, string rawService, string service, string? apiVersion, DraftResult result)
+    private static List<Candidate> FromSwagger(JsonObject document, string label, SourceDefinition source, string engine, string rawService, string service, string? apiVersion,
+        DraftResult result, List<SpecFile> specs)
     {
+        if (source.OperationCmdlets)
+            lock (specs) specs.Add(new SpecFile(source, document, label, rawService, service, apiVersion));
         var found = new List<Candidate>();
         foreach (var c in SwaggerTopLevel.Discover(document, source.ScopeTokens, source.ItemPathPatterns, source.NestedResources))
         {

@@ -17,6 +17,10 @@ public sealed class ModuleModel
     public string PowerShellAssembly => PowerShellNamespace;
     public required string Prefix { get; init; }
     public required IReadOnlyList<ResourceModel> Resources { get; init; }
+    /// <summary>Operation cmdlets (<see cref="ResourceConfig.Operation"/>): one request each, beside the resources.</summary>
+    public IReadOnlyList<OperationModel> Operations { get; init; } = [];
+    /// <summary>The client class holding the operations' methods (<c>client.Operations</c>).</summary>
+    public string OperationsClass => ClientClass + "Operations";
     /// <summary>Engines the module's resources call, in first-use order.</summary>
     public required IReadOnlyList<string> Engines { get; init; }
     /// <summary>Engine definitions the module registers on import (custom engines; built-ins need none).</summary>
@@ -30,6 +34,7 @@ public sealed class ModuleModel
     /// <summary>Every cmdlet the module exports.</summary>
     public IEnumerable<string> CmdletNames =>
         Resources.SelectMany(r => r.Verbs.Select(v => $"{v}-{Prefix}{r.Config.Noun}"))
+            .Concat(Operations.Select(o => o.CmdletName))
             .Concat(Engines.SelectMany(e => new[] { $"Connect-{Prefix}{e}", $"Disconnect-{Prefix}{e}", $"Invoke-{Prefix}{e}Request" }))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase);
@@ -46,14 +51,16 @@ public sealed class ModuleModel
 
         // The PowerShell generator wrote a later duplicate noun over an earlier one's files; keep the last likewise.
         var byNoun = new Dictionary<string, ResourceConfig>(StringComparer.OrdinalIgnoreCase);
-        foreach (var c in configs)
+        foreach (var c in configs.Where(c => c.Operation is null))
         {
             if (byNoun.ContainsKey(c.Noun)) warnings.Add($"{moduleName}: noun '{c.Noun}' appears more than once; the last definition is used.");
             byNoun[c.Noun] = c;
         }
 
-        var engines = byNoun.Values.Select(c => c.Engine).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var engines = byNoun.Values.Concat(configs.Where(c => c.Operation is not null)).Select(c => c.Engine).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var operationConfigs = configs.Where(c => c.Operation is not null).ToList();
         var memberNames = new HashSet<string>(["Context", "Host", "EngineDefinitions", "RegisterEngines", "EngineConfigFor", "Request"], StringComparer.Ordinal);
+        if (operationConfigs.Count > 0) memberNames.Add("Operations");
         var resources = new List<ResourceModel>();
         foreach (var config in byNoun.Values)
         {
@@ -69,6 +76,22 @@ public sealed class ModuleModel
             resources.Add(ResourceModel.Create(config, property, warnings));
         }
 
+        // Operations after the resources: a cmdlet name a resource (or an earlier operation) has is left out.
+        var cmdlets = resources.SelectMany(r => r.Verbs.Select(v => $"{v}-{product.Prefix}{r.Config.Noun}"))
+            .Concat(engines.Select(e => $"Invoke-{product.Prefix}{e}Request")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var methods = new HashSet<string>(StringComparer.Ordinal);
+        var operations = new List<OperationModel>();
+        foreach (var config in operationConfigs)
+        {
+            var name = $"{config.Operation!.Verb}-{product.Prefix}{config.Noun}";
+            if (!cmdlets.Add(name))
+            {
+                warnings.Add($"{moduleName}: {name} ({config.Operation.Method} {config.Operation.PathTemplate}) is already a cmdlet; left out.");
+                continue;
+            }
+            operations.Add(OperationModel.Create(config, product.Prefix, methods, warnings));
+        }
+
         var model = new ModuleModel
         {
             ModuleName = moduleName,
@@ -78,6 +101,7 @@ public sealed class ModuleModel
             PowerShellNamespace = clientProject + ".PowerShell",
             Prefix = product.Prefix,
             Resources = resources,
+            Operations = operations,
             Engines = engines,
             EngineDefinitions = product.Engine.Definition is { } d && engines.Contains(d.Name, StringComparer.OrdinalIgnoreCase) ? [d] : [],
             Product = product,
@@ -126,6 +150,34 @@ public sealed class ResourceModel
     private static readonly string[] VerbOrder = ["Get", "New", "Set", "Remove"];
     private static readonly HashSet<string> BodyReserved = ["AdditionalProperties", "IsSet", "ToJson", "EnsureSet", "ToString", "GetHashCode", "Equals", "GetType"];
 
+    /// <summary>A body class's properties: C# names unique within it and clear of its members.</summary>
+    internal static List<PropertyModel> BodyModels(IEnumerable<PropertyConfig> properties, string bodyClass)
+    {
+        var bodyNames = new HashSet<string>(StringComparer.Ordinal) { bodyClass };
+        var all = new List<PropertyModel>();
+        foreach (var p in properties)
+        {
+            var csName = Naming.Identifier(p.Param);
+            if (BodyReserved.Contains(csName) || !bodyNames.Add(csName))
+            {
+                csName += "Value";
+                while (!bodyNames.Add(csName)) csName += "_";
+            }
+            all.Add(new PropertyModel(p, csName));
+        }
+        return all;
+    }
+
+    /// <summary>A query class's properties: C# names unique within it and clear of its members.</summary>
+    internal static QueryModel QueryModelFor(QueryParameterConfig q, HashSet<string> csNames)
+    {
+        var cs = Naming.Identifier(q.Param);
+        while (!csNames.Add(cs)) cs += "Value";
+        return new QueryModel(q, cs);
+    }
+
+    internal static HashSet<string> QueryReserved() => new(StringComparer.Ordinal) { "AdditionalParameters", "IsSet", "ToPairs", "Apply", "ToString", "GetHashCode", "Equals", "GetType" };
+
     /// <summary>
     /// Query parameters as cmdlet parameters: one taken by a path parameter, a common parameter, -APIVersion or an earlier
     /// query parameter is left out with a warning.
@@ -134,7 +186,7 @@ public sealed class ResourceModel
     {
         if (!string.Equals(config.QueryStyle, Model.QueryStyles.Spec, StringComparison.OrdinalIgnoreCase)) return [];
         var taken = new HashSet<string>(pathParams, StringComparer.OrdinalIgnoreCase) { "APIVersion" };
-        var csNames = new HashSet<string>(StringComparer.Ordinal) { "AdditionalParameters", "IsSet", "ToPairs", "Apply", "ToString", "GetHashCode", "Equals", "GetType" };
+        var csNames = QueryReserved();
         var result = new List<QueryModel>();
         foreach (var q in parameters)
         {
@@ -143,9 +195,7 @@ public sealed class ResourceModel
                 warnings.Add($"Get-{config.Prefix}{config.Noun}: {operation} query parameter '{q.Name}' would be -{q.Param}, which is taken; left out.");
                 continue;
             }
-            var cs = Naming.Identifier(q.Param);
-            while (!csNames.Add(cs)) cs += "Value";
-            result.Add(new QueryModel(q, cs));
+            result.Add(QueryModelFor(q, csNames));
         }
         return result;
     }
@@ -164,18 +214,7 @@ public sealed class ResourceModel
             : Naming.PathParams(config.ResourcePathTemplate!).Where(p => p != config.IdParam).Append(config.IdParam!).ToList();
 
         var bodyClass = Naming.Identifier(config.Noun) + "Body";
-        var bodyNames = new HashSet<string>(StringComparer.Ordinal) { bodyClass };
-        var all = new List<PropertyModel>();
-        foreach (var p in config.Properties)
-        {
-            var csName = Naming.Identifier(p.Param);
-            if (BodyReserved.Contains(csName) || !bodyNames.Add(csName))
-            {
-                csName += "Value";
-                while (!bodyNames.Add(csName)) csName += "_";
-            }
-            all.Add(new PropertyModel(p, csName));
-        }
+        var all = BodyModels(config.Properties, bodyClass);
 
         IReadOnlyList<PropertyModel> ForCmdlet(IEnumerable<PropertyModel> props, IReadOnlyList<string> pathParams, string verb)
         {
@@ -212,7 +251,100 @@ public sealed class ResourceModel
     }
 }
 
-/// <summary>A body property and its C# and PowerShell types.</summary>
+/// <summary>
+/// One operation cmdlet's generated members: its client method, body and query classes, and its parameters - path
+/// parameters first, then query parameters, then the body's. A parameter whose name is taken is left out with a warning.
+/// </summary>
+public sealed class OperationModel
+{
+    public required ResourceConfig Config { get; init; }
+    public OperationConfig Operation => Config.Operation!;
+    /// <summary><c>Invoke-FosTOPdeskIncidentArchive</c>.</summary>
+    public required string CmdletName { get; init; }
+    /// <summary><c>FosTOPdeskIncidentArchive</c>.</summary>
+    public required string Noun { get; init; }
+    public required string CommandClass { get; init; }
+    /// <summary>The client method: <c>InvokeIncidentArchiveAsync</c>.</summary>
+    public required string MethodName { get; init; }
+    /// <summary>The body class, for a <see cref="OperationBodies.Properties"/> body.</summary>
+    public string? BodyClass { get; init; }
+    public string? QueryClass { get; init; }
+    public required IReadOnlyList<string> PathParams { get; init; }
+    public required IReadOnlyList<QueryModel> Query { get; init; }
+    public required IReadOnlyList<PropertyModel> Properties { get; init; }
+    public required IReadOnlyList<FormFieldModel> FormFields { get; init; }
+    /// <summary>Post, Put, Patch or Delete - <c>HttpMethod.Put</c>.</summary>
+    public string HttpMethod => Naming.PascalCase(Operation.Method.ToLowerInvariant());
+    public bool HasBody => Operation.Body != OperationBodies.None;
+
+    public static OperationModel Create(ResourceConfig config, string prefix, HashSet<string> methodNames, List<string> warnings)
+    {
+        var op = config.Operation!;
+        var noun = prefix + config.Noun;
+        var cmdlet = $"{op.Verb}-{noun}";
+        var pathParams = Naming.PathParams(op.PathTemplate);
+        var taken = new HashSet<string>(pathParams, StringComparer.OrdinalIgnoreCase) { "APIVersion" };
+        if (op.Body == OperationBodies.Json) taken.Add("Body");
+        bool Take(string param, string what)
+        {
+            if (!Naming.CommonParameters.Contains(param) && taken.Add(param)) return true;
+            warnings.Add($"{cmdlet}: {what} would be parameter -{param}, which is taken; left out.");
+            return false;
+        }
+
+        var spec = string.Equals(config.QueryStyle, Model.QueryStyles.Spec, StringComparison.OrdinalIgnoreCase);
+        var queryNames = ResourceModel.QueryReserved();
+        var query = spec ? op.QueryParameters.Where(q => Take(q.Param, $"query parameter '{q.Name}'")).Select(q => ResourceModel.QueryModelFor(q, queryNames)).ToList() : [];
+        var bodyClass = op.Body == OperationBodies.Properties ? Naming.Identifier(op.Verb + config.Noun) + "Body" : null;
+        var properties = bodyClass is null ? [] : ResourceModel.BodyModels(config.Properties.Where(p => Take(p.Param, $"property '{p.JsonName}'")), bodyClass);
+        var fields = op.Body == OperationBodies.Multipart
+            ? op.FormFields.Where(f => Take(f.Param, $"form field '{f.Name}'")).Select(f => new FormFieldModel(f, Naming.Identifier(f.Param))).ToList()
+            : [];
+
+        // The client method: the verb and the noun without its engine, InvokeIncidentArchiveAsync.
+        var bare = config.Noun.Length > config.Engine.Length && config.Noun.StartsWith(config.Engine, StringComparison.Ordinal) && char.IsUpper(config.Noun[config.Engine.Length])
+            ? config.Noun[config.Engine.Length..] : config.Noun;
+        var method = Naming.Identifier(op.Verb + bare) + "Async";
+        while (!methodNames.Add(method)) method = method[..^"Async".Length] + "_Async";
+
+        return new OperationModel
+        {
+            Config = config,
+            CmdletName = cmdlet,
+            Noun = noun,
+            CommandClass = Naming.Identifier(op.Verb + noun) + "Command",
+            MethodName = method,
+            BodyClass = bodyClass,
+            QueryClass = query.Count > 0 ? Naming.Identifier(op.Verb + config.Noun) + "Query" : null,
+            PathParams = pathParams,
+            Query = query,
+            Properties = properties,
+            FormFields = fields,
+        };
+    }
+}
+
+/// <summary>A multipart form field and its cmdlet parameter: a file's path (or paths), or a value.</summary>
+public sealed record FormFieldModel(FormFieldConfig Config, string ParameterName)
+{
+    public string ParameterType => Config.File ? (Config.Multiple ? "string[]?" : "string?") : Config.Type switch
+    {
+        PropertyTypes.Bool => "SwitchParameter",
+        PropertyTypes.Int => "int",
+        PropertyTypes.Long => "long",
+        PropertyTypes.Decimal => "decimal",
+        _ => "string?",
+    };
+
+    /// <summary>The bound parameter's value as the form sends it.</summary>
+    public string ValueFrom(string property) => Config.Type switch
+    {
+        PropertyTypes.Bool => $"({property}.IsPresent ? \"true\" : \"false\")",
+        PropertyTypes.String => $"{property} ?? \"\"",
+        _ => $"FormValue({property})",
+    };
+}
+
 /// <summary>A declared query parameter and its C# and PowerShell types.</summary>
 public sealed record QueryModel(QueryParameterConfig Config, string CSharpName)
 {
@@ -242,6 +374,7 @@ public sealed record QueryModel(QueryParameterConfig Config, string CSharpName)
     public string ValueFrom(string property) => Config.Type == PropertyTypes.Bool ? $"{property}.IsPresent" : property;
 }
 
+/// <summary>A body property and its C# and PowerShell types.</summary>
 public sealed record PropertyModel(PropertyConfig Config, string CSharpName)
 {
     public bool IsJson => Config.Type is PropertyTypes.Hashtable or PropertyTypes.Array;

@@ -22,6 +22,9 @@ internal static partial class CmdletEmitter
         var defaultVersion = $"{r.OperationsClass}.DefaultApiVersion";
         string Client() => $"new {m.ClientClass}(base.FosRest, base.EngineHost).{r.OperationsProperty}";
         string PathArgs(IEnumerable<string> pathParams) => string.Concat(pathParams.Select(p => $"this.{Naming.Identifier(p)}, "));
+        // -WhatIf and -Confirm: what the cmdlet would change, and how.
+        void ShouldProcess(IEnumerable<string> pathParams, string action) =>
+            w.Line($"if (!base.ShouldProcess(TargetOf({Naming.Literal(c.Noun)}{string.Concat(pathParams.Select(p => $", this.{Naming.Identifier(p)}"))}), {Naming.Literal(action)})) return Task.CompletedTask;");
         const string Tail = "base.APIVersion, base.CancellationToken";
 
         foreach (var verb in r.Verbs)
@@ -103,7 +106,7 @@ internal static partial class CmdletEmitter
                     var pathParams = isNew ? r.CreateParams : r.ItemParams;
                     var props = isNew ? r.NewProperties : r.SetProperties;
                     Help(w, m, r, verb, noun);
-                    w.Line($"[Cmdlet({(isNew ? "VerbsCommon.New" : "VerbsCommon.Set")}, {Naming.Literal(noun)})]").Line("[OutputType(typeof(PSObject))]");
+                    w.Line($"[Cmdlet({(isNew ? "VerbsCommon.New" : "VerbsCommon.Set")}, {Naming.Literal(noun)}, SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.Medium)]").Line("[OutputType(typeof(PSObject))]");
                     w.Open($"public sealed class {cls} : FosRestWriteCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
                     PathParameters(w, pathParams, null, r);
@@ -118,6 +121,7 @@ internal static partial class CmdletEmitter
                         w.Line($"public {p.ParameterType} {id} {{ get; set; }}");
                     }
                     w.Line().Open("protected override Task ProcessRecordAsync()");
+                    ShouldProcess(pathParams, isNew ? "Create" : "Update");
                     w.Line($"var body = new {r.BodyClass}();");
                     foreach (var p in props)
                     {
@@ -131,16 +135,141 @@ internal static partial class CmdletEmitter
 
                 case "Remove":
                     Help(w, m, r, verb, noun);
-                    w.Line($"[Cmdlet(VerbsCommon.Remove, {Naming.Literal(noun)})]").Line("[OutputType(typeof(bool))]");
+                    // Deleting asks first unless -Confirm:$false (or $ConfirmPreference = 'None').
+                    w.Line($"[Cmdlet(VerbsCommon.Remove, {Naming.Literal(noun)}, SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.High)]").Line("[OutputType(typeof(bool))]");
                     w.Open($"public sealed class {cls} : FosRestRemoveCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
                     PathParameters(w, r.ItemParams, null, r);
-                    w.Line().Line($"protected override Task ProcessRecordAsync() => base.WriteRemoveAsync({Naming.Literal(c.Noun)}, {Client()}.DeleteAsync({PathArgs(r.ItemParams)}{Tail}));");
-                    w.Close();
+                    w.Line().Open("protected override Task ProcessRecordAsync()");
+                    ShouldProcess(r.ItemParams, "Remove");
+                    w.Line($"return base.WriteRemoveAsync({Naming.Literal(c.Noun)}, {Client()}.DeleteAsync({PathArgs(r.ItemParams)}{Tail}));");
+                    w.Close().Close();
                     break;
             }
         }
         return w.ToString();
+    }
+
+    /// <summary>
+    /// An operation cmdlet: its path parameters (mandatory), query parameters, and body - a parameter per property sent
+    /// only when given, -Body, or file paths and form fields. -WhatIf and -Confirm name the request; a DELETE (or a
+    /// Remove) asks by default.
+    /// </summary>
+    public static string Operation(ModuleModel m, OperationModel o)
+    {
+        var c = o.Config;
+        var op = o.Operation;
+        var w = new CodeWriter();
+        w.Line(CodeWriter.Header)
+         .Line("using System.Management.Automation;").Line("using FosRest.Engine;").Line("using FosRest.Engine.PowerShell;").Line($"using {m.ClientNamespace};").Line()
+         .Line($"namespace {m.PowerShellNamespace};").Line();
+
+        OperationHelp(w, m, o);
+        var impact = op.Method == "DELETE" || op.Verb == "Remove" ? "High" : "Medium";
+        w.Line($"[Cmdlet({Naming.Literal(op.Verb)}, {Naming.Literal(o.Noun)}, SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.{impact})]").Line("[OutputType(typeof(PSObject))]");
+        w.Open($"public sealed class {o.CommandClass} : FosRestOperationCmdlet");
+        w.Line($"public {o.CommandClass}() => base.APIVersion = {Naming.Literal(string.IsNullOrEmpty(c.ApiVersion) ? null : c.ApiVersion)};");
+        foreach (var name in o.PathParams)
+        {
+            w.Line().Doc($"<para type=\"description\">{Naming.XmlDoc($"The {{{name}}} in {op.PathTemplate}.")}</para>");
+            w.Line("[Parameter(Mandatory = true)]");
+            w.Line($"public string {Naming.Identifier(name)} {{ get; set; }} = null!;");
+        }
+        QueryParameters(w, o.Query, null);
+        switch (op.Body)
+        {
+            case OperationBodies.Properties:
+                foreach (var p in o.Properties)
+                {
+                    var id = Naming.Identifier(p.Config.Param);
+                    w.Line().Doc($"<para type=\"description\">{Naming.XmlDoc(Markdown.OneLine(p.Config.Description ?? $"The {p.Config.JsonName} field of the request body."))}</para>");
+                    w.Line("[Parameter]");
+                    if (id != p.Config.Param) w.Line($"[Alias({Naming.Literal(p.Config.Param)})]");
+                    w.Line($"public {p.ParameterType} {id} {{ get; set; }}");
+                }
+                break;
+            case OperationBodies.Json:
+                w.Line().Doc("<para type=\"description\">The request body: a hashtable, an object or an array, sent as JSON - or JSON text as it is.</para>");
+                w.Line(op.BodyRequired ? "[Parameter(Mandatory = true)]" : "[Parameter]");
+                w.Line("public object? Body { get; set; }");
+                break;
+            case OperationBodies.Multipart:
+                foreach (var f in o.FormFields)
+                {
+                    var what = f.Config.Description is { } d ? Markdown.OneLine(d).TrimEnd('.') : f.Config.File ? "The file to upload" : $"The {f.Config.Name} form field";
+                    if (f.Config.File) what += f.Config.Multiple ? " (their paths)" : " (its path)";
+                    w.Line().Doc($"<para type=\"description\">{Naming.XmlDoc(what + ".")}</para>");
+                    w.Line(f.Config.Required ? "[Parameter(Mandatory = true)]" : "[Parameter]");
+                    w.Line($"public {f.ParameterType} {f.ParameterName} {{ get; set; }}");
+                }
+                break;
+        }
+
+        w.Line().Open("protected override Task ProcessRecordAsync()");
+        // -WhatIf: What if: Performing the operation "PUT" on target "TOPdesk /tas/api/incidents/id/x1/archive".
+        var target = CodeWriter.PathExpression(op.PathTemplate, p => "this." + Naming.Identifier(p));
+        w.Line($"if (!base.ShouldProcess({Naming.Literal(c.Engine + " ")} + {target}, {Naming.Literal(op.Method)})) return Task.CompletedTask;");
+        var bodyArg = "";
+        switch (op.Body)
+        {
+            case OperationBodies.Properties:
+                w.Line($"var body = new {o.BodyClass}();");
+                foreach (var p in o.Properties)
+                {
+                    var id = Naming.Identifier(p.Config.Param);
+                    w.Line($"if (base.IsBound({Naming.Literal(id)})) body.{p.CSharpName} = {(p.IsJson ? $"base.ToJson(this.{id})" : $"this.{id}")};");
+                }
+                bodyArg = "body, ";
+                break;
+            case OperationBodies.Json:
+                bodyArg = op.BodyRequired ? "base.ToJsonBody(this.Body)!, " : "base.ToJsonBody(this.Body), ";
+                break;
+            case OperationBodies.Multipart:
+                w.Line("var body = new FosRestMultipartBody();");
+                foreach (var f in o.FormFields)
+                {
+                    var name = Naming.Literal(f.Config.Name);
+                    var value = $"this.{f.ParameterName}";
+                    if (f.Config.File && f.Config.Multiple)
+                        w.Line($"foreach (var path in {value} ?? []) body.Add({name}, FosRestFile.FromPath(base.ResolvePath(path)));");
+                    else if (f.Config.File)
+                        w.Line($"if ({value} is {{ }} {Naming.CamelIdentifier(f.ParameterName)}Path) body.Add({name}, FosRestFile.FromPath(base.ResolvePath({Naming.CamelIdentifier(f.ParameterName)}Path)));");
+                    else
+                        w.Line($"if (base.IsBound({Naming.Literal(f.ParameterName)})) body.Add({name}, {f.ValueFrom(value)});");
+                }
+                bodyArg = "body, ";
+                break;
+        }
+        var query = BuildQuery(w, o.QueryClass, o.Query, "query");
+        var pathArgs = string.Concat(o.PathParams.Select(p => $"this.{Naming.Identifier(p)}, "));
+        w.Line($"return base.WriteResultAsync(new {m.ClientClass}(base.FosRest, base.EngineHost).Operations.{o.MethodName}({pathArgs}{bodyArg}{query}base.APIVersion, base.CancellationToken));");
+        w.Close().Close();
+        return w.ToString();
+    }
+
+    /// <summary>An operation cmdlet's help: the spec's words for it, the request it sends, and an example.</summary>
+    private static void OperationHelp(CodeWriter w, ModuleModel m, OperationModel o)
+    {
+        var c = o.Config;
+        var op = o.Operation;
+        var spec = c.Docs?.GetValueOrDefault("Operation");
+        var synopsis = (spec is null ? null : Markdown.FirstSentence(spec)) ?? $"Sends {op.Method} {op.PathTemplate}.";
+        var sends = op.Body switch
+        {
+            OperationBodies.Properties => " Only the parameters given go into the request body.",
+            OperationBodies.Json => " -Body is the request body.",
+            OperationBodies.Multipart => " Files are uploaded as multipart/form-data.",
+            _ => "",
+        };
+        var confirm = op.Method == "DELETE" || op.Verb == "Remove" ? " It asks first unless -Confirm:$false." : "";
+        var example = o.CmdletName + string.Concat(o.PathParams.Select(p => $" -{p} <{p}>"))
+            + (op.Body == OperationBodies.Json && op.BodyRequired ? " -Body @{ ... }" : "")
+            + string.Concat(o.FormFields.Where(f => f.Config.Required).Select(f => $" -{f.ParameterName} {(f.Config.File ? "./file.pdf" : $"<{f.ParameterName}>")}"));
+        w.CmdletDoc(synopsis,
+            [spec, $"{op.Method} {op.PathTemplate}.{sends} Writes the answer; a failure is an error. -WhatIf shows the request without sending it.{confirm}"],
+            [(example, synopsis)],
+            c.DocsUrl,
+            $"Generated by FosRest from {Possessive(c.Engine)} API description. Requests go through the Connect-{m.Prefix}{c.Engine} session.");
     }
 
     /// <summary>Declares the cmdlet's query parameters, in one parameter set or (null) all of them.</summary>
@@ -334,7 +463,7 @@ internal static partial class CmdletEmitter
             w.Line().CmdletDoc($"Calls any {engine} path - for whatever the generated cmdlets don't cover.",
                 [$"Sends one request through the {engine} session: its base URL, credential, paging and error handling. A failed GET is a warning; any other failed method is an error."],
                 [($"Invoke-{m.Prefix}{engine}Request -Get -Resource '<path>'", "Gets a path under the base URL, following every page.")]);
-            w.Line($"[Cmdlet(VerbsLifecycle.Invoke, {Naming.Literal($"{m.Prefix}{engine}Request")}, DefaultParameterSetName = \"GET\")]").Line("[OutputType(typeof(PSObject))]");
+            w.Line($"[Cmdlet(VerbsLifecycle.Invoke, {Naming.Literal($"{m.Prefix}{engine}Request")}, DefaultParameterSetName = \"GET\", SupportsShouldProcess = true)]").Line("[OutputType(typeof(PSObject))]");
             w.Line($"public sealed class Invoke{id}RequestCommand : InvokeRequestCmdletBase {{ protected override string TargetEngine => {literal}; }}");
         }
         return w.ToString();

@@ -20,6 +20,7 @@ internal static class ClientEmitter
         w.Open($"public {m.ClientClass}(FosRestContext? context = null, IFosRestHost? host = null)");
         w.Line("Context = context ?? FosRestContext.Default;").Line("Host = host;").Line("RegisterEngines(Context, replace: false);");
         foreach (var r in m.Resources) w.Line($"{r.OperationsProperty} = new {r.OperationsClass}(this);");
+        if (m.Operations.Count > 0) w.Line($"Operations = new {m.OperationsClass}(this);");
         w.Close().Line();
 
         w.Line("public FosRestContext Context { get; }")
@@ -39,15 +40,83 @@ internal static class ClientEmitter
         w.Close().Close().Line();
 
         w.Line("internal EngineConfig EngineConfigFor(string engine) => Context.Engines.Get(engine);").Line();
-        w.Line("internal FosRestRequest Request(string engine, HttpMethod method, string resource, string? apiVersion, object? body = null, string? offsetParameter = null) =>");
-        w.Line("    new() { Engine = engine, Method = method, Resource = resource, ApiVersion = apiVersion, Body = body, OffsetParameter = offsetParameter };");
+        w.Line("internal FosRestRequest Request(string engine, HttpMethod method, string resource, string? apiVersion, object? body = null, string? offsetParameter = null, string? contentType = null) =>");
+        w.Line("    new() { Engine = engine, Method = method, Resource = resource, ApiVersion = apiVersion, Body = body, OffsetParameter = offsetParameter, ContentType = contentType ?? \"application/json\" };");
 
         foreach (var r in m.Resources)
         {
             w.Line().Doc($"{Naming.XmlDoc(r.Config.Noun)}: <c>{Naming.XmlDoc(r.ItemPath ?? r.ListPath)}</c>.");
             w.Line($"public {r.OperationsClass} {r.OperationsProperty} {{ get; }}");
         }
+        if (m.Operations.Count > 0)
+        {
+            w.Line().Doc($"Everything else the API does, one request a method: {m.Operations.Count} operation(s) - actions, uploads, links.");
+            w.Line($"public {m.OperationsClass} Operations {{ get; }}");
+        }
         w.Close();
+        return w.ToString();
+    }
+
+    /// <summary>The operations class itself; each operation adds its method to it from a file of its own.</summary>
+    public static string OperationsRoot(ModuleModel m)
+    {
+        var w = new CodeWriter();
+        w.Line(CodeWriter.Header).Line("using FosRest.Engine;").Line().Line($"namespace {m.ClientNamespace};").Line();
+        w.Doc($"The {Naming.XmlDoc(m.ModuleName)} operations that aren't a resource's list, get, create, update or delete: <c>client.Operations</c>. Each sends one request and returns its answer.");
+        w.Open($"public sealed partial class {m.OperationsClass}");
+        w.Line($"private readonly {m.ClientClass} _client;").Line();
+        w.Line($"internal {m.OperationsClass}({m.ClientClass} client) => _client = client;");
+        w.Close();
+        return w.ToString();
+    }
+
+    /// <summary>One operation's method on the operations class, with its body and query classes.</summary>
+    public static string Operation(ModuleModel m, OperationModel o)
+    {
+        var c = o.Config;
+        var op = o.Operation;
+        var w = new CodeWriter();
+        w.Line(CodeWriter.Header).Line("using System.Text.Json.Nodes;").Line("using FosRest.Engine;").Line().Line($"namespace {m.ClientNamespace};").Line();
+
+        w.Open($"public sealed partial class {m.OperationsClass}");
+        var summary = c.Docs?.GetValueOrDefault("Operation") is { } text ? Markdown.FirstSentence(text) : null;
+        w.Doc($"{(summary is null ? "" : Naming.XmlDoc(summary) + " ")}<c>{op.Method} {Naming.XmlDoc(op.PathTemplate)}</c> ({Naming.XmlDoc(o.CmdletName)}).");
+        if (c.Docs?.GetValueOrDefault("Operation") is { } docs && Markdown.Paragraphs(docs).ToList() is { Count: > 0 } paragraphs)
+        {
+            w.Line("/// <remarks>");
+            foreach (var paragraph in paragraphs) w.Line($"/// <para>{Naming.XmlDoc(paragraph)}</para>");
+            w.Line("/// </remarks>");
+        }
+        var args = string.Concat(o.PathParams.Select(p => $"string {Naming.CamelIdentifier(p)}, "));
+        var bodyType = op.Body switch
+        {
+            OperationBodies.Properties => o.BodyClass,
+            OperationBodies.Json => "JsonNode",
+            OperationBodies.Multipart => "FosRestMultipartBody",
+            _ => null,
+        };
+        var bodyArg = bodyType is null ? "" : op.BodyRequired ? $"{bodyType} body, " : $"{bodyType}? body = null, ";
+        var queryArg = o.QueryClass is null ? "" : $"{o.QueryClass}? query = null, ";
+        var version = Naming.Literal(string.IsNullOrEmpty(c.ApiVersion) ? null : c.ApiVersion);
+        w.Open($"public Task<JsonNode?> {o.MethodName}({args}{bodyArg}{queryArg}string? apiVersion = {version}, CancellationToken cancellationToken = default)");
+        foreach (var p in o.PathParams) w.Line($"ArgumentException.ThrowIfNullOrEmpty({Naming.CamelIdentifier(p)});");
+        if (bodyType is not null && op.BodyRequired) w.Line("ArgumentNullException.ThrowIfNull(body);");
+        var path = CodeWriter.PathExpression(op.PathTemplate, Naming.CamelIdentifier);
+        w.Line($"var resource = {(o.QueryClass is null ? path : $"FosRestQuery.Apply(query, {path})")};");
+        var body = op.Body switch
+        {
+            OperationBodies.Properties => op.BodyRequired ? "body.ToJson()" : "body?.ToJson()",
+            OperationBodies.None => "null",
+            _ => "body",
+        };
+        var contentType = op.ContentType is { } ct ? $", contentType: {Naming.Literal(ct)}" : "";
+        w.Line($"var request = _client.Request({Naming.Literal(c.Engine)}, HttpMethod.{o.HttpMethod}, resource, apiVersion, {body}{contentType});");
+        w.Line("return _client.Context.Client.SendAsync(request, _client.Host, cancellationToken);");
+        w.Close();
+        w.Close();
+
+        if (o.BodyClass is not null) BodyClass(w, o.BodyClass, o.Properties, $"The request body of {Naming.XmlDoc(o.CmdletName)}. Only the properties set are sent.");
+        QueryClass(w, o.QueryClass, o.Query, $"The query parameters of {Naming.XmlDoc(o.CmdletName)}.");
         return w.ToString();
     }
 
@@ -137,30 +206,34 @@ internal static class ClientEmitter
         w.Close();
 
         if (r.Verbs.Contains("New") || r.Verbs.Contains("Set"))
-        {
-            w.Line().Doc($"The request body for creating or updating a {Naming.XmlDoc(c.Noun)}. Only the properties set are sent.");
-            w.Open($"public sealed partial class {r.BodyClass} : FosRestBody");
-            foreach (var p in r.BodyProperties)
-            {
-                var name = Naming.Literal(p.Config.JsonName);
-                var getter = p.Config.Type switch
-                {
-                    PropertyTypes.Hashtable or PropertyTypes.Array => $"GetNode({name})",
-                    PropertyTypes.Bool => $"GetStruct<bool>({name})",
-                    PropertyTypes.Int => $"GetStruct<int>({name})",
-                    PropertyTypes.Long => $"GetStruct<long>({name})",
-                    PropertyTypes.Decimal => $"GetStruct<decimal>({name})",
-                    _ => $"GetString({name})",
-                };
-                var setter = p.IsJson ? $"SetNode({name}, value)" : $"SetValue({name}, value)";
-                w.Doc($"<c>{Naming.XmlDoc(p.Config.JsonName)}</c>{(p.Config.Description is { } d ? ": " + Naming.XmlDoc(Markdown.OneLine(d)) : "")}");
-                w.Line($"public {p.BodyType} {p.CSharpName} {{ get => {getter}; set => {setter}; }}");
-            }
-            w.Close();
-        }
-        QueryClass(w, r, r.ListQueryClass, r.ListQuery, $"The query parameters of listing {Naming.XmlDoc(c.Noun)} resources.");
-        QueryClass(w, r, r.GetQueryClass, r.GetQuery, $"The query parameters of getting one {Naming.XmlDoc(c.Noun)}.");
+            BodyClass(w, r.BodyClass, r.BodyProperties, $"The request body for creating or updating a {Naming.XmlDoc(c.Noun)}. Only the properties set are sent.");
+        QueryClass(w, r.ListQueryClass, r.ListQuery, $"The query parameters of listing {Naming.XmlDoc(c.Noun)} resources.");
+        QueryClass(w, r.GetQueryClass, r.GetQuery, $"The query parameters of getting one {Naming.XmlDoc(c.Noun)}.");
         return w.ToString();
+    }
+
+    /// <summary>A body class: one property per body field, sending only the ones set.</summary>
+    private static void BodyClass(CodeWriter w, string bodyClass, IReadOnlyList<PropertyModel> properties, string summary)
+    {
+        w.Line().Doc(summary);
+        w.Open($"public sealed partial class {bodyClass} : FosRestBody");
+        foreach (var p in properties)
+        {
+            var name = Naming.Literal(p.Config.JsonName);
+            var getter = p.Config.Type switch
+            {
+                PropertyTypes.Hashtable or PropertyTypes.Array => $"GetNode({name})",
+                PropertyTypes.Bool => $"GetStruct<bool>({name})",
+                PropertyTypes.Int => $"GetStruct<int>({name})",
+                PropertyTypes.Long => $"GetStruct<long>({name})",
+                PropertyTypes.Decimal => $"GetStruct<decimal>({name})",
+                _ => $"GetString({name})",
+            };
+            var setter = p.IsJson ? $"SetNode({name}, value)" : $"SetValue({name}, value)";
+            w.Doc($"<c>{Naming.XmlDoc(p.Config.JsonName)}</c>{(p.Config.Description is { } d ? ": " + Naming.XmlDoc(Markdown.OneLine(d)) : "")}");
+            w.Line($"public {p.BodyType} {p.CSharpName} {{ get => {getter}; set => {setter}; }}");
+        }
+        w.Close();
     }
 
     /// <summary>
@@ -200,7 +273,7 @@ internal static class ClientEmitter
         : queryClass is null ? path
         : $"FosRestQuery.Apply(query, {path})";
 
-    private static void QueryClass(CodeWriter w, ResourceModel r, string? queryClass, IReadOnlyList<QueryModel> parameters, string summary)
+    private static void QueryClass(CodeWriter w, string? queryClass, IReadOnlyList<QueryModel> parameters, string summary)
     {
         if (queryClass is null) return;
         w.Line().Doc(summary + " Only the properties set are sent.");

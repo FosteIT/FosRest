@@ -7,10 +7,10 @@ namespace FosRest.Engine.PowerShell.Cmdlets;
 /// <para type="synopsis">Calls a registered engine with GET, POST, PATCH, PUT or DELETE, following every page.</para>
 /// <para type="description">Base URL, API version, paging, items envelope, error shape and auth come from the engine. List responses
 /// are written item by item as pages arrive. A failed GET is a warning; any other failed method is a terminating error.
-/// Also the escape hatch for anything generated cmdlets don't cover.</para>
+/// Also the escape hatch for anything generated cmdlets don't cover. Anything but a GET honours -WhatIf and -Confirm.</para>
 /// </summary>
 /// <example><code>Invoke-FosRestRequest -Engine Graph -Get -Resource (New-FosRestUri -Resource users -Select id,displayName)</code></example>
-[Cmdlet(VerbsLifecycle.Invoke, "FosRestRequest", DefaultParameterSetName = "GET")]
+[Cmdlet(VerbsLifecycle.Invoke, "FosRestRequest", DefaultParameterSetName = "GET", SupportsShouldProcess = true)]
 [OutputType(typeof(PSObject))]
 public sealed class InvokeFosRestRequestCommand : InvokeRequestCmdletBase
 {
@@ -69,6 +69,8 @@ public abstract class InvokeRequestCmdletBase : AsyncPSCmdlet
             "DELETE" => HttpMethod.Delete,
             _ => HttpMethod.Get,
         };
+        // A GET changes nothing; anything else asks first when -WhatIf or -Confirm says so.
+        if (method != HttpMethod.Get && !ShouldProcess($"{TargetEngine} {Resource}", method.Method)) return;
         var request = new FosRestRequest
         {
             Engine = TargetEngine,

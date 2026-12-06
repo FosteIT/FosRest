@@ -99,6 +99,21 @@ internal static partial class Markdown
         return string.Join(" ", parts);
     }
 
+    /// <summary>
+    /// The first sentence of the first paragraph, ending in a full stop - a synopsis from spec text. Null when the
+    /// text has none to give.
+    /// </summary>
+    public static string? FirstSentence(string text)
+    {
+        var first = Paragraphs(text).FirstOrDefault();
+        if (first is null || first.StartsWith("- ", StringComparison.Ordinal)) return null;
+        var end = SentenceEndRegex().Match(first);
+        var sentence = (end.Success ? first[..(end.Index + 1)] : first).Trim().TrimEnd(':');
+        if (sentence.Length == 0) return null;
+        sentence = char.ToUpperInvariant(sentence[0]) + sentence[1..];
+        return sentence.EndsWith('.') || sentence.EndsWith('!') || sentence.EndsWith('?') ? sentence : sentence + ".";
+    }
+
     // A long sample goes; if the text said "looks like below:", it says where the sample is instead.
     private static string CodeBlock(string code, bool introduced)
     {
@@ -127,4 +142,5 @@ internal static partial class Markdown
     [GeneratedRegex(@"\n\s*\n(\s*\n)*")] private static partial Regex BlankLinesRegex();
     [GeneratedRegex(@"\n\s*\n")] private static partial Regex ParagraphRegex();
     [GeneratedRegex(@"\s+")] private static partial Regex WhitespaceRegex();
+    [GeneratedRegex(@"[.!?](\s|$)")] private static partial Regex SentenceEndRegex();
 }

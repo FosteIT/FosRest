@@ -26,6 +26,7 @@ internal static class Program
           --only <a,b,...>     only these modules
           --update             download specs again
           --duplicate-nouns <LatestApiVersion|First>   which spec file wins when several define a noun
+          --verbs <a,b,...>    only these verbs (Get, New, Set, Remove, Operations) in place of each source's own; * for all
           --clean              delete the output folder's generated content first
           --pack               also write the client libraries' NuGet packages
           --no-compile         write the projects but don't build them
@@ -90,7 +91,7 @@ internal static class Program
         }
         catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or InvalidOperationException or System.Text.Json.JsonException or HttpRequestException)
         {
-            Console.Error.WriteLine($"fosrest: {ex.Message}");
+            Console.Error.WriteLine(args.Contains("--verbose") ? $"fosrest: {ex}" : $"fosrest: {ex.Message}");
             return 2;
         }
     }
@@ -146,6 +147,7 @@ internal static class Program
             Services = options.Services,
             DuplicateNouns = options.DuplicateNouns,
             KeepDuplicates = options.KeepDuplicates,
+            Verbs = options.Verbs,
             SpecCacheDirectory = options.SpecCache is null ? null : Path.GetFullPath(options.SpecCache),
             AzureRepositoryCache = options.AzureRepoCache is null ? null : Path.GetFullPath(options.AzureRepoCache),
             Log = log,
@@ -159,7 +161,7 @@ internal static class Program
             ResourceConfig.Save(Path.Combine(configDir, module + ".json"), configs);
         }
 
-        Console.WriteLine($"Drafted {result.Modules.Values.Sum(m => m.Count)} resource(s) in {result.Modules.Count} module(s) from {result.CandidateCount} candidate(s) " +
+        Console.WriteLine($"Drafted {result.Modules.Values.Sum(m => m.Count) - result.OperationCount} resource(s){(result.OperationCount > 0 ? $" and {result.OperationCount} operation(s)" : "")} in {result.Modules.Count} module(s) from {result.CandidateCount} candidate(s) " +
             $"in {watch.Elapsed.TotalSeconds:0.0}s: {result.DiscoveryFailures.Count} discovery failure(s), {result.DraftFailures.Count} draft failure(s), " +
             $"{result.Collisions.Count} noun collision(s) resolved.");
         foreach (var f in result.DiscoveryFailures.Concat(result.DraftFailures))
@@ -178,6 +180,7 @@ internal sealed class CliOptions
     public bool Verbose { get; private set; }
     public DuplicateNounRule? DuplicateNouns { get; private set; }
     public bool KeepDuplicates { get; private set; }
+    public List<string>? Verbs { get; private set; }
     public bool Pack { get; private set; }
     public bool NoCompile { get; private set; }
     public bool EnginePackage { get; private set; }
@@ -200,6 +203,7 @@ internal sealed class CliOptions
                 case "--only": o.Only = Split(Next("--only")); break;
                 case "--update": o.Update = true; break;
                 case "--keep-duplicates": o.KeepDuplicates = true; break;
+                case "--verbs": o.Verbs = Split(Next("--verbs")); break;
                 case "--pack": o.Pack = true; break;
                 case "--no-compile": o.NoCompile = true; break;
                 case "--engine-package": o.EnginePackage = true; break;

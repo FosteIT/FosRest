@@ -331,6 +331,39 @@ public class FosRestClientTests
     }
 
     [Fact]
+    public async Task Sends_multipart_files_and_fields_with_their_boundary()
+    {
+        var (http, ctx) = await Connected(Engine(), _ => FakeHttp.Json("""{"id":"a1"}"""));
+        var path = Path.Combine(Directory.CreateTempSubdirectory("fosrest-upload-").FullName, "notes.txt");
+        await File.WriteAllTextAsync(path, "file text");
+        try
+        {
+            var body = new FosRestMultipartBody()
+                .Add("file", FosRestFile.FromPath(path))
+                .Add("description", "seen by all")
+                .Add("image", new FosRestFile("pixel.png", [1, 2, 3]));
+            await ctx.Client.SendAsync(new FosRestRequest { Engine = "Test", Method = HttpMethod.Post, Resource = "incidents/id/1/attachments", Body = body });
+
+            var sent = http.Requests.Single();
+            Assert.StartsWith("multipart/form-data; boundary=", sent.ContentType);
+            var boundary = sent.ContentType!.Split("boundary=")[1].Trim('"');
+            Assert.Contains("--" + boundary, sent.Body);
+            Assert.Contains("name=file; filename=notes.txt", sent.Body);
+            Assert.Contains("Content-Type: text/plain", sent.Body);
+            Assert.Contains("file text", sent.Body);
+            Assert.Contains("name=description", sent.Body);
+            Assert.Contains("seen by all", sent.Body);
+            Assert.Contains("filename=pixel.png", sent.Body);
+            Assert.Contains("Content-Type: image/png", sent.Body);
+        }
+        finally { Directory.Delete(Path.GetDirectoryName(path)!, recursive: true); }
+    }
+
+    [Fact]
+    public void A_missing_upload_file_fails_before_anything_is_sent() =>
+        Assert.Throws<FileNotFoundException>(() => FosRestFile.FromPath(Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "nope.txt")));
+
+    [Fact]
     public async Task Connection_failure_reports_no_status()
     {
         var (_, ctx) = await Connected(Engine(), _ => throw new HttpRequestException("No such host is known."));

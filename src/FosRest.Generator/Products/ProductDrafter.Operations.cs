@@ -1,0 +1,224 @@
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using FosRest.Generator.Drafting;
+using FosRest.Generator.Model;
+using FosRest.Generator.Specs;
+
+namespace FosRest.Generator.Products;
+
+/// <summary>A spec file a source with <see cref="SourceDefinition.OperationCmdlets"/> read, kept for drafting its operations.</summary>
+internal sealed record SpecFile(SourceDefinition Source, JsonObject Document, string Label, string RawService, string Service, string? ApiVersion);
+
+public static partial class ProductDrafter
+{
+    private static readonly string[] WriteMethods = ["post", "put", "patch", "delete"];
+
+    /// <summary>
+    /// The last segment as an action, by its first word: <c>archive</c>, <c>giveFeedback</c> → Invoke-{Noun}{Action};
+    /// one that is a PowerShell verb (or near one) → that verb, the rest of the segment joining the noun.
+    /// </summary>
+    private static readonly Dictionary<string, string> ActionVerbs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["archive"] = "Invoke", ["unarchive"] = "Invoke", ["cancel"] = "Invoke", ["escalate"] = "Invoke", ["deescalate"] = "Invoke",
+        ["reschedule"] = "Invoke", ["link"] = "Invoke", ["unlink"] = "Invoke", ["give"] = "Invoke", ["trigger"] = "Invoke",
+        ["reopen"] = "Invoke", ["assign"] = "Invoke", ["unassign"] = "Invoke", ["execute"] = "Invoke", ["run"] = "Invoke",
+        ["approve"] = "Approve", ["reject"] = "Deny", ["decline"] = "Deny", ["deny"] = "Deny",
+        ["copy"] = "Copy", ["move"] = "Move", ["add"] = "Add", ["remove"] = "Remove", ["delete"] = "Remove",
+        ["send"] = "Send", ["upload"] = "New", ["filter"] = "Search", ["search"] = "Search",
+        ["merge"] = "Merge", ["split"] = "Split", ["lock"] = "Lock", ["unlock"] = "Unlock", ["restore"] = "Restore", ["reset"] = "Reset",
+        ["close"] = "Close", ["complete"] = "Complete", ["start"] = "Start", ["stop"] = "Stop", ["submit"] = "Submit",
+        ["import"] = "Import", ["export"] = "Export", ["convert"] = "Convert", ["publish"] = "Publish", ["unpublish"] = "Unpublish",
+        ["enable"] = "Enable", ["disable"] = "Disable", ["resolve"] = "Resolve", ["rename"] = "Rename", ["sync"] = "Sync",
+        ["confirm"] = "Confirm", ["register"] = "Register", ["unregister"] = "Unregister", ["suspend"] = "Suspend", ["resume"] = "Resume",
+        ["restart"] = "Restart", ["block"] = "Block", ["unblock"] = "Unblock", ["grant"] = "Grant", ["revoke"] = "Revoke",
+    };
+
+    /// <summary>What an operation says it does - its operationId's first word, else its summary's - as a verb.</summary>
+    private static readonly Dictionary<string, string> IntentVerbs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["create"] = "New", ["add"] = "New", ["new"] = "New", ["register"] = "New", ["upload"] = "New", ["insert"] = "New", ["link"] = "New", ["order"] = "New",
+        ["update"] = "Set", ["edit"] = "Set", ["modify"] = "Set", ["change"] = "Set", ["set"] = "Set", ["replace"] = "Set", ["assign"] = "Set",
+        ["delete"] = "Remove", ["remove"] = "Remove", ["unlink"] = "Remove",
+        ["get"] = "Search", ["search"] = "Search", ["find"] = "Search", ["filter"] = "Search", ["retrieve"] = "Search", ["return"] = "Search", ["query"] = "Search", ["list"] = "Search",
+        ["send"] = "Send", ["trigger"] = "Invoke", ["invoke"] = "Invoke", ["run"] = "Invoke", ["execute"] = "Invoke",
+    };
+
+    private static readonly string[] KeyWords = ["id", "number", "identifier"];
+
+    /// <summary>
+    /// A path with its placeholders unnamed and <c>id/{id}</c>-style keys folded into them: <c>/incidents/id/{id}</c>
+    /// and <c>/incidents/number/{number}</c> are both <c>/incidents/{}</c> - the same thing by another key.
+    /// </summary>
+    internal static string KeyShape(string path)
+    {
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var shape = new List<string>();
+        for (var i = 0; i < segments.Length; i++)
+        {
+            if (PathShape.IsPlaceholder(segments[i])) shape.Add("{}");
+            else if (i + 1 < segments.Length && PathShape.IsPlaceholder(segments[i + 1]) && KeyWords.Contains(segments[i], StringComparer.OrdinalIgnoreCase)) continue;
+            else shape.Add(segments[i]);
+        }
+        return "/" + string.Join("/", shape);
+    }
+
+    /// <summary>
+    /// Operation cmdlets for every write of the sources that want them that no drafted resource's New/Set/Remove sends.
+    /// Named Verb-{Noun}: the noun of the resource the path belongs to (or one drafted from its path as resources are),
+    /// the verb from the action segment (<c>.../archive</c>), else from what the operation says it does, else from its
+    /// method. A cmdlet name already taken by the same names by another key (<c>/incidents/number/{number}/...</c>
+    /// beside <c>/incidents/id/{id}/...</c>) is the same operation and left out; one taken by something else tries
+    /// Update for Set, then the source's collision noun and path noun.
+    /// </summary>
+    private static List<ResourceConfig> DraftOperations(ProductDefinition product, IReadOnlyList<SpecFile> specs, IReadOnlyDictionary<Candidate, ResourceConfig> drafted,
+        DraftOptions options, DraftResult result)
+    {
+        var log = options.Log;
+        var configs = new List<ResourceConfig>();
+        // Cmdlet name (module-qualified) → the name segments of the path behind it.
+        var taken = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        static string Key(string module, string verb, string noun) => $"{module}|{verb}-{noun}";
+        static string Names(string path) => string.Join("/", PathShape.NameSegments(path)).ToLowerInvariant();
+        foreach (var (c, config) in drafted)
+        {
+            foreach (var verb in config.Verbs) taken[Key(c.Module, verb, config.Noun)] = Names(c.ItemPath ?? c.ListPath);
+            taken[Key(c.Module, "Invoke", config.Engine + "Request")] = "";
+        }
+
+        foreach (var spec in specs.OrderBy(s => s.Label, StringComparer.Ordinal))
+        {
+            var (source, document) = (spec.Source, spec.Document);
+            var paths = document.Obj("paths");
+            if (paths is null) continue;
+            var resources = drafted.Where(kv => ReferenceEquals(kv.Key.Document, document)).ToList();
+
+            // What the drafted resources send already, and whose each path is.
+            var covered = new HashSet<string>(StringComparer.Ordinal);
+            var owners = new Dictionary<string, Candidate>(StringComparer.Ordinal);
+            foreach (var (c, config) in resources)
+            {
+                owners.TryAdd(KeyShape(c.ListPath), c);
+                if (c.ItemPath is null) continue;
+                owners.TryAdd(KeyShape(c.ItemPath), c);
+                if (config.Verbs.Contains("New")) covered.Add(string.Equals(config.CreateVerb, "Put", StringComparison.OrdinalIgnoreCase) ? "put " + KeyShape(c.ItemPath) : "post " + KeyShape(c.ListPath));
+                if (config.Verbs.Contains("Set")) covered.Add((config.UpdateVerb ?? "patch").ToLowerInvariant() + " " + KeyShape(c.ItemPath));
+                if (config.Verbs.Contains("Remove")) covered.Add("delete " + KeyShape(c.ItemPath));
+            }
+
+            // Every other write; the same one by another key once - the fewest placeholders, then the shortest path.
+            var writes = new List<(string Path, string Method, int Order)>();
+            foreach (var (path, ops) in paths!)
+                foreach (var method in WriteMethods)
+                    if (ops.Has(method) && PathFilter.Keep(source, null, path) && !covered.Contains(method + " " + KeyShape(path)))
+                        writes.Add((path, method, writes.Count));
+            var kept = writes.GroupBy(w => w.Method + " " + KeyShape(w.Path))
+                .Select(g => g.OrderBy(w => w.Path.Count(ch => ch == '{')).ThenBy(w => w.Path.Length).ThenBy(w => w.Order).First())
+                // Names go to the plainest paths first: /assets/{assetId}/archive before /assets/templateId/{templateId}/{assetId}/archive.
+                .OrderBy(w => w.Path.Count(ch => ch == '{')).ThenBy(w => w.Order).ToList();
+
+            foreach (var (path, method, _) in kept)
+            {
+                var op = paths.Prop(path).Prop(method)!;
+                var label = $"{method.ToUpperInvariant()} {path}";
+                var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries).ToList();
+                if (segments.Count == 0) continue;
+
+                // An action at the end - /incidents/id/{id}/archive, /reservations/{id}/participants/add - unless it can be read.
+                string? verb = null, suffix = "";
+                var word = FirstWord(segments[^1]);
+                if (segments.Count >= 2 && !PathShape.IsPlaceholder(segments[^1]) && !paths.Prop(path).Has("get") && ActionVerbs.TryGetValue(word, out var actionVerb))
+                {
+                    verb = actionVerb;
+                    suffix = actionVerb == "Invoke" ? Naming.PascalCase(segments[^1]) : Naming.PascalCase(segments[^1][word.Length..]);
+                    segments.RemoveAt(segments.Count - 1);
+                }
+                var isItem = PathShape.IsPlaceholder(segments[^1]);
+                // The item an action acts on keeps the resource's own parameter name: Invoke-FosTOPdeskIncidentArchive -Id, as Get-FosTOPdeskIncident -Id.
+                var subject = isItem ? segments[^1][1..^1] : null;
+                verb ??= Intent(op) ?? method switch { "delete" => "Remove", "post" => isItem ? "Set" : "New", _ => "Set" };
+
+                // Whose: the resource at this path or above it, else a noun drafted from the path's names as for resources.
+                // Up the path a placeholder (and its key segment, the id of id/{id}) at a time, to the collection's name.
+                Candidate? owner = null;
+                var collection = segments.ToList();
+                while (collection.Count > 0)
+                {
+                    if (owner is null) owners.TryGetValue(KeyShape("/" + string.Join("/", collection)), out owner);
+                    if (!PathShape.IsPlaceholder(collection[^1])) break;
+                    var placeholder = collection[^1][1..^1];
+                    collection.RemoveAt(collection.Count - 1);
+                    if (collection.Count > 0 && (KeyWords.Contains(collection[^1], StringComparer.OrdinalIgnoreCase) || collection[^1].Equals(placeholder, StringComparison.OrdinalIgnoreCase)))
+                        collection.RemoveAt(collection.Count - 1);
+                }
+                if (collection.Count == 0 || PathShape.NameSegments("/" + string.Join("/", collection)).Count == 0)
+                {
+                    log.Warn($"{label}: nothing in the path to name a cmdlet after - no cmdlet.");
+                    continue;
+                }
+
+                Candidate made;
+                try
+                {
+                    made = Make(source, document, spec.Label, product.Engine.Name, spec.RawService, spec.Service, null, null, "/" + string.Join("/", collection), null, spec.ApiVersion);
+                }
+                catch (ArgumentException ex)
+                {
+                    result.DiscoveryFailures.Add(new DraftFailure("", "", path, $"{spec.Label}: {ex.Message}"));
+                    continue;
+                }
+                var module = owner?.Module ?? made.Module;
+                var nouns = new[] { owner?.FinalNoun ?? made.DefaultNoun, made.CollisionNoun, made.PathNoun }
+                    .OfType<string>().Select(n => n + suffix).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                string[] verbs = verb == "Set" ? ["Set", "Update"] : [verb];
+
+                var names = Names(path);
+                string? noun = null;
+                var same = false;
+                foreach (var n in nouns)
+                {
+                    var free = verbs.FirstOrDefault(v => !taken.ContainsKey(Key(module, v, n)));
+                    if (free is not null) { (noun, verb) = (n, free); break; }
+                    if (verbs.Any(v => taken[Key(module, v, n)] == names)) { same = true; break; }
+                }
+                if (noun is null)
+                {
+                    if (same) log.Info($"{label}: the same as {verbs[0]}-{product.Prefix}{nouns[0]} by another key or method - no cmdlet of its own.");
+                    else log.Warn($"{label}: {verbs[0]}-{product.Prefix}{nouns[0]} and its alternatives are taken - no cmdlet.");
+                    continue;
+                }
+
+                try
+                {
+                    var config = SwaggerTopLevel.DraftOperation(document, new SwaggerTopLevel.OperationRequest
+                    {
+                        Path = path, Method = method, Module = module, Engine = product.Engine.Name, Area = owner?.Area ?? made.Area, Noun = noun, Verb = verb,
+                        ApiVersion = spec.ApiVersion, ServerVariableParams = source.ServerVariableParams, ServerPathOnly = source.ServerUrl == ServerUrlMode.PathOnly,
+                        Prefix = product.Prefix, QueryStyle = source.QueryParameters, HiddenQueryParameters = source.HiddenQueryParameters.Concat(source.OffsetParameters).ToList(),
+                        Nested = source.NestedResources, SubjectParam = subject,
+                    }, log);
+                    if (config is null) continue;
+                    config.DocsUrl ??= source.DocsUrl?.Replace("{Service}", Uri.EscapeDataString(spec.RawService), StringComparison.Ordinal);
+                    taken[Key(module, verb, noun)] = names;
+                    configs.Add(config);
+                }
+                catch (Exception ex) when (ex is InvalidDataException or ArgumentException or InvalidOperationException)
+                {
+                    result.DraftFailures.Add(new DraftFailure(module, noun, path, ex.Message));
+                }
+            }
+        }
+        return configs;
+    }
+
+    /// <summary><c>archive</c>, <c>give</c> of <c>giveFeedback</c>, <c>delete</c> of <c>delete-items</c>.</summary>
+    private static string FirstWord(string segment) => Regex.Match(segment, "^[A-Za-z][a-z]*").Value;
+
+    /// <summary>The verb the operationId's first word names, else the summary's (<c>Creates</c> → create).</summary>
+    private static string? Intent(JsonNode op)
+    {
+        if (op.Str("operationId") is { Length: > 0 } id && IntentVerbs.TryGetValue(FirstWord(id), out var verb)) return verb;
+        var summary = FirstWord(op.Str("summary")?.Trim() ?? "");
+        if (IntentVerbs.TryGetValue(summary, out verb)) return verb;
+        return summary.Length > 2 && summary.EndsWith('s') && IntentVerbs.TryGetValue(summary[..^1], out verb) ? verb : null;
+    }
+}

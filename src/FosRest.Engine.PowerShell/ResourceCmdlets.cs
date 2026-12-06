@@ -13,6 +13,9 @@ public abstract class FosRestResourceCmdlet : AsyncPSCmdlet
     /// <summary>Whether the caller gave <paramref name="parameterName"/> - only bound parameters go into a request body.</summary>
     protected bool IsBound(string parameterName) => MyInvocation.BoundParameters.ContainsKey(parameterName);
 
+    /// <summary>What -WhatIf and -Confirm name: the noun, and the path parameters that pick the item (<c>TOPdeskIncidentAction x1/a2</c>).</summary>
+    protected static string TargetOf(string noun, params string?[] keys) => keys.Length == 0 ? noun : $"{noun} {string.Join("/", keys)}";
+
     /// <summary>A hashtable, PSCustomObject or array parameter as JSON.</summary>
     protected JsonNode? ToJson(object? value) => PSJson.ToJsonNode(value);
 
@@ -118,6 +121,38 @@ public abstract class FosRestQueryListCmdlet : FosRestResourceCmdlet
 public abstract class FosRestWriteCmdlet : FosRestResourceCmdlet
 {
     protected async Task WriteResultAsync(Task<JsonNode?> result) => WriteResult(await result);
+}
+
+/// <summary>
+/// A generated operation cmdlet - one request that isn't a resource's Get/New/Set/Remove: an action, an upload, a
+/// link. Writes the answer; a failure is a terminating error.
+/// </summary>
+public abstract class FosRestOperationCmdlet : FosRestResourceCmdlet
+{
+    protected async Task WriteResultAsync(Task<JsonNode?> result) => WriteResult(await result);
+
+    /// <summary>-Body as JSON: a string is taken as JSON text (or, if it isn't any, as a JSON string); anything else is converted.</summary>
+    protected JsonNode? ToJsonBody(object? value)
+    {
+        if ((value is PSObject pso ? pso.BaseObject : value) is not string text) return ToJson(value);
+        try { return JsonNode.Parse(text); }
+        catch (System.Text.Json.JsonException) { return JsonValue.Create(text); }
+    }
+
+    /// <summary>A path as PowerShell resolves it - relative to the current location, <c>~</c> and PSDrives included.</summary>
+    protected string ResolvePath(string path) => SessionState.Path.GetUnresolvedProviderPathFromPSPath(path);
+
+    /// <summary>A form field's value as text: booleans as <c>true</c>/<c>false</c>, numbers and dates invariant.</summary>
+    protected static string FormValue(object? value) => (value is PSObject pso ? pso.BaseObject : value) switch
+    {
+        null => "",
+        bool b => b ? "true" : "false",
+        SwitchParameter s => s.IsPresent ? "true" : "false",
+        DateTime d => d.ToString("o", System.Globalization.CultureInfo.InvariantCulture),
+        DateTimeOffset d => d.ToString("o", System.Globalization.CultureInfo.InvariantCulture),
+        IFormattable f => f.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
+        var other => other.ToString() ?? "",
+    };
 }
 
 /// <summary>A generated <c>Remove-</c> cmdlet: writes $true, or a warning and $false when the delete fails.</summary>

@@ -17,8 +17,9 @@ public sealed class FosRestRequest
     /// A full <c>http(s)://</c> URL is used as it is, skipping the base URL and API version - auth still applies.
     /// </summary>
     public required string Resource { get; init; }
-    /// <summary>A <see cref="JsonNode"/>, a string, a byte array or a stream. Ignored for GET.</summary>
+    /// <summary>A <see cref="JsonNode"/>, a string, a byte array, a stream or a <see cref="FosRestMultipartBody"/>. Ignored for GET.</summary>
     public object? Body { get; init; }
+    /// <summary>The body's content type. A <see cref="FosRestMultipartBody"/> sets its own.</summary>
     public string ContentType { get; init; } = "application/json";
     /// <summary>Null or empty: the engine's default.</summary>
     public string? ApiVersion { get; init; }
@@ -167,7 +168,7 @@ public sealed class FosRestClient
         };
     }
 
-    private sealed record Call(FosRestRequest Request, EngineConfig Config, string Uri, string? Token, byte[]? Body, IFosRestHost Host, HttpClient Http);
+    private sealed record Call(FosRestRequest Request, EngineConfig Config, string Uri, string? Token, byte[]? Body, string? BodyContentType, IFosRestHost Host, HttpClient Http);
 
     private sealed record Response(JsonNode? Body, string? NextLinkHeader, bool NotFound, HttpStatusCode Status = HttpStatusCode.OK);
 
@@ -192,8 +193,8 @@ public sealed class FosRestClient
         var uri = BuildRequestUri(config, request.Resource, apiVersion);
         host.WriteVerbose($"[{config.Name}] {request.Method.Method} {uri}");
 
-        var body = request.Method == HttpMethod.Get ? null : await ReadBodyAsync(request.Body, ct).ConfigureAwait(false);
-        return new Call(request, config, uri, token, body, host, _context.GetHttpClient(config.SkipCertificateCheck));
+        var (body, contentType) = request.Method == HttpMethod.Get ? (null, null) : await ReadBodyAsync(request.Body, ct).ConfigureAwait(false);
+        return new Call(request, config, uri, token, body, contentType, host, _context.GetHttpClient(config.SkipCertificateCheck));
     }
 
     private async Task<Response> SendOnceAsync(Call call, string uri, CancellationToken ct)
@@ -278,7 +279,7 @@ public sealed class FosRestClient
         if (config.AddConsistencyLevel && request.Resource.Contains("$count=true", StringComparison.OrdinalIgnoreCase))
             message.Headers.TryAddWithoutValidation("ConsistencyLevel", "eventual");
 
-        var contentType = request.ContentType;
+        var contentType = call.BodyContentType ?? request.ContentType;
         if (request.Headers is not null)
         {
             foreach (var (name, value) in request.Headers)
@@ -333,23 +334,27 @@ public sealed class FosRestClient
         return JsonValue.Create(text);
     }
 
-    private static async Task<byte[]?> ReadBodyAsync(object? body, CancellationToken ct)
+    /// <summary>The body's bytes - read once, so a retry sends the same - and, for a multipart body, its content type.</summary>
+    private static async Task<(byte[]? Body, string? ContentType)> ReadBodyAsync(object? body, CancellationToken ct)
     {
         switch (body)
         {
-            case null: return null;
-            case byte[] bytes: return bytes;
-            case ReadOnlyMemory<byte> memory: return memory.ToArray();
-            case string s: return Encoding.UTF8.GetBytes(s);
-            case JsonNode node: return Encoding.UTF8.GetBytes(node.ToJsonString());
+            case null: return (null, null);
+            case byte[] bytes: return (bytes, null);
+            case ReadOnlyMemory<byte> memory: return (memory.ToArray(), null);
+            case string s: return (Encoding.UTF8.GetBytes(s), null);
+            case JsonNode node: return (Encoding.UTF8.GetBytes(node.ToJsonString()), null);
+            case FosRestMultipartBody multipart:
+                var (encoded, contentType) = await multipart.EncodeAsync(ct).ConfigureAwait(false);
+                return (encoded, contentType);
             case Stream stream:
                 using (var buffer = new MemoryStream())
                 {
                     await stream.CopyToAsync(buffer, ct).ConfigureAwait(false);
-                    return buffer.ToArray();
+                    return (buffer.ToArray(), null);
                 }
             default:
-                return JsonSerializer.SerializeToUtf8Bytes(body, body.GetType());
+                return (JsonSerializer.SerializeToUtf8Bytes(body, body.GetType()), null);
         }
     }
 

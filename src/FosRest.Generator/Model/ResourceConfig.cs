@@ -52,10 +52,19 @@ public sealed class ResourceConfig
     public string? DocsUrl { get; set; }
     /// <summary>The cmdlet prefix, e.g. <c>Fos</c>.</summary>
     public string Prefix { get; set; } = "Fos";
+    /// <summary>
+    /// Set for an operation cmdlet - one request that is not a resource's Get/New/Set/Remove (an action like
+    /// <c>/incidents/id/{id}/archive</c>, an upload, a PATCH beside a resource's PUT). <see cref="Noun"/> is then the
+    /// whole cmdlet noun, <see cref="Properties"/> its body's properties, and the resource fields are unused.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OperationConfig? Operation { get; set; }
 
+    [JsonIgnore]
     public bool IsListOnly => string.IsNullOrEmpty(IdParam) || string.IsNullOrEmpty(ResourcePathTemplate);
 
     /// <summary>The list path, derived from the item path when not given.</summary>
+    [JsonIgnore]
     public string EffectiveListPath => ListPathTemplate
         ?? System.Text.RegularExpressions.Regex.Replace(ResourcePathTemplate!, $@"/?\{{{System.Text.RegularExpressions.Regex.Escape(IdParam!)}\}}/?$", "");
 
@@ -101,6 +110,56 @@ public sealed class PropertyConfig
     [JsonPropertyName("_description")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Description { get; set; }
+}
+
+/// <summary>One request as a cmdlet: <c>Invoke-FosTOPdeskIncidentArchive -IncidentId x</c> is a PUT to <c>.../incidents/id/{IncidentId}/archive</c>.</summary>
+public sealed class OperationConfig
+{
+    /// <summary>The cmdlet's verb, an approved PowerShell verb.</summary>
+    public required string Verb { get; set; }
+    /// <summary>POST, PUT, PATCH or DELETE.</summary>
+    public required string Method { get; set; }
+    /// <summary>The path, its placeholders named as the cmdlet's parameters.</summary>
+    public required string PathTemplate { get; set; }
+    /// <summary>What the request sends: see <see cref="OperationBodies"/>.</summary>
+    public string Body { get; set; } = OperationBodies.None;
+    /// <summary>A <see cref="OperationBodies.Json"/> or <see cref="OperationBodies.Multipart"/> body the spec requires.</summary>
+    public bool BodyRequired { get; set; }
+    /// <summary>A JSON content type other than <c>application/json</c>, when the spec takes only that.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ContentType { get; set; }
+    public List<QueryParameterConfig> QueryParameters { get; set; } = [];
+    /// <summary>A <see cref="OperationBodies.Multipart"/> body's fields: files and plain values.</summary>
+    public List<FormFieldConfig> FormFields { get; set; } = [];
+}
+
+/// <summary>A multipart form field and the cmdlet parameter it becomes: a file's path, or a value.</summary>
+public sealed class FormFieldConfig
+{
+    public required string Name { get; set; }
+    public required string Param { get; set; }
+    /// <summary>A file: the parameter takes a path.</summary>
+    public bool File { get; set; }
+    /// <summary>Several files under one name.</summary>
+    public bool Multiple { get; set; }
+    /// <summary>A value's type: string, bool, int, long or decimal.</summary>
+    public string Type { get; set; } = PropertyTypes.String;
+    public bool Required { get; set; }
+    [JsonPropertyName("_description")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Description { get; set; }
+}
+
+public static class OperationBodies
+{
+    /// <summary>No body.</summary>
+    public const string None = "None";
+    /// <summary>A JSON object, each property a parameter; only the ones given are sent.</summary>
+    public const string Properties = "Properties";
+    /// <summary>Any JSON - an array, a value, an object the spec doesn't describe - as -Body.</summary>
+    public const string Json = "Json";
+    /// <summary><c>multipart/form-data</c>: files and fields.</summary>
+    public const string Multipart = "Multipart";
 }
 
 /// <summary>A query parameter a spec declares, and the cmdlet parameter it becomes.</summary>
