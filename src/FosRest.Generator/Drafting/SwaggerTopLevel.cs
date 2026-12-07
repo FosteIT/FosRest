@@ -218,7 +218,7 @@ public static partial class SwaggerTopLevel
             if (body.Value.Schema.Has("allOf"))
                 log.Info($"'{body.Value.RefName}' also inherits via allOf from a base schema - base fields aren't included; add them by hand if they need to be settable.");
         }
-        else
+        else if (bodyCandidates.Any(c => c is not null))
         {
             log.Warn($"No resolvable body schema found for '{r.ItemPath}' (checked PUT/POST/PATCH per the {r.Convention} convention) - New/Set property list left empty; fill in manually.");
         }

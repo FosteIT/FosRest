@@ -127,6 +127,7 @@ public static partial class ProductDrafter
             }
         }
         if (modelSources.Count > 0) DraftModels(product, modelSources, result);
+        WriteODataPaths(deduped, result);
         return result;
     }
 
@@ -231,6 +232,39 @@ public static partial class ProductDrafter
         }
         config.Docs = docs.Count > 0 ? docs : null;
         config.DocsUrl = operations.Values.Select(op => op.Obj("externalDocs").Str("url")).FirstOrDefault(u => !string.IsNullOrEmpty(u));
+    }
+
+    /// <summary>
+    /// The paths of modules drafted from OData <c>$metadata</c> written OData's way (<see cref="ODataSpec.ToODataPath"/>),
+    /// from the keys and actions of every OData document the module's resources came from.
+    /// </summary>
+    private static void WriteODataPaths(IEnumerable<Candidate> candidates, DraftResult result)
+    {
+        foreach (var module in candidates.GroupBy(c => c.Module, StringComparer.Ordinal))
+        {
+            var odata = new JsonObject { ["keys"] = new JsonObject(), ["actions"] = new JsonObject() };
+            foreach (var document in module.Select(c => c.Document).Distinct())
+            {
+                if (document.Obj(ODataSpec.Extension) is not { } extension) continue;
+                foreach (var part in new[] { "keys", "actions" })
+                    foreach (var (name, value) in extension.Obj(part) ?? [])
+                        if (!odata.Obj(part)!.ContainsKey(name)) odata.Obj(part)![name] = value?.DeepClone();
+            }
+            if (odata.Obj("keys")!.Count == 0 && odata.Obj("actions")!.Count == 0) continue;
+            if (!result.Modules.TryGetValue(module.Key, out var configs)) continue;
+            foreach (var config in configs)
+            {
+                if (config.Operation is { } operation) { operation.PathTemplate = ODataSpec.ToODataPath(operation.PathTemplate, odata); continue; }
+                if (!config.IsListOnly) config.ListPathTemplate ??= config.EffectiveListPath;
+                if (config.ResourcePathTemplate is { } item) config.ResourcePathTemplate = ODataSpec.ToODataPath(item, odata);
+                if (config.ListPathTemplate is { } list) config.ListPathTemplate = ODataSpec.ToODataPath(list, odata);
+                if (config.OptionalPrefix is { } prefix)
+                {
+                    prefix.Prefix = ODataSpec.ToODataPath(prefix.Prefix, odata);
+                    prefix.Without = ODataSpec.ToODataPath(prefix.Without, odata);
+                }
+            }
+        }
     }
 
     /// <summary>The verbs a source's cmdlets are limited to: the override's, else its own. Null: all.</summary>
@@ -358,6 +392,7 @@ public static partial class ProductDrafter
     private static JsonObject LoadSpec(string path, SourceDefinition source, bool fold = true)
     {
         var document = SpecLoader.Load(path);
+        if (source.BasePath is { } basePath) document["basePath"] = basePath;
         return JsonRpcSpec.IsJsonRpc(document) ? JsonRpcSpec.ToRest(document, fold ? source.OptionalPathPrefixes : null) : document;
     }
 
@@ -392,7 +427,9 @@ public static partial class ProductDrafter
         // Nested paths are named by their literal segments: /incidents/id/{id}/actions is Incident + Action.
         var names = nested ? PathShape.NameSegments(named) : null;
         var resource = names is { Count: > 0 } ? names[^1] : named.TrimEnd('/').Split('/')[^1];
-        var singular = Naming.PascalCase(Singular(resource, source));
+        // A spec may name the singular itself (an OData entity set's entity type: countriesRegions is countryRegion).
+        var singular = Naming.PascalCase(document.Obj("paths").Obj(listPath).Obj("get").Str(ODataSpec.SingularExtension) is { Length: > 0 } named0 && (names is null || names.Count > 0)
+            ? named0 : Singular(resource, source));
         string Expand(string template) => template
             .Replace("{Engine}", engine).Replace("{Service}", service).Replace("{Tag}", tag ?? "Misc")
             .Replace("{Parent}", names is null ? ParentToken(named, singular, source) : Parents([.. PathShape.ParentNames(named), resource], singular, source))

@@ -17,6 +17,7 @@ public static class SpecLoader
     public static JsonObject Load(string path)
     {
         var text = File.ReadAllText(path);
+        if (ODataSpec.IsCsdl(text)) return ODataSpec.ToSwagger(text);
         var trimmed = text.AsSpan().TrimStart();
         var node = trimmed.Length > 0 && trimmed[0] == '{' ? ParseJson(text) : ParseYaml(text);
         var document = node as JsonObject ?? throw new InvalidDataException($"'{path}' is not an OpenAPI/Swagger document (its root is not an object).");

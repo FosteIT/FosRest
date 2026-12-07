@@ -32,8 +32,13 @@ public sealed class ConnectOptions
     public string? TokenUrl { get; set; }
     /// <summary>Device authorization endpoint. Defaults to <see cref="TokenUrl"/> with its trailing <c>/token</c> replaced by <c>/devicecode</c> (Microsoft's layout).</summary>
     public string? DeviceCodeUrl { get; set; }
-    /// <summary>Substituted for <c>{TenantId}</c> in the token and device code URLs.</summary>
+    /// <summary>Substituted for <c>{TenantId}</c> in the token and device code URLs, and in the engine's base URL.</summary>
     public string? TenantId { get; set; }
+    /// <summary>
+    /// Substituted for <c>{Environment}</c> in the engine's base URL: Business Central's
+    /// <c>https://api.businesscentral.dynamics.com/v2.0/{TenantId}/{Environment}/api</c>, e.g. Production or Sandbox.
+    /// </summary>
+    public string? Environment { get; set; }
     public string? ClientId { get; set; }
     /// <summary>Only for confidential clients; device code and most refresh-token clients are public and have none.</summary>
     public string? ClientSecret { get; set; }

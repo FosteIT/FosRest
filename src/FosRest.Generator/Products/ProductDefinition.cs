@@ -101,6 +101,12 @@ public sealed class SourceDefinition
     public List<string> ItemPathPatterns { get; init; } = [];
     /// <summary><c>Full</c> (default): paths start with the spec's whole server URL. <c>PathOnly</c>: only its path; the host comes from the engine or the session.</summary>
     public ServerUrlMode ServerUrl { get; init; } = ServerUrlMode.Full;
+    /// <summary>
+    /// The path every resource path starts with, overriding the spec's <c>basePath</c>: where an OData <c>$metadata</c>'s
+    /// service lives below the engine's base URL - Business Central's API v2.0 at <c>/v2.0</c>, its Automation API at
+    /// <c>/microsoft/automation/v2.0</c>.
+    /// </summary>
+    public string? BasePath { get; init; }
     /// <summary><c>Spec</c> (default): Get cmdlets take the query parameters the spec declares. <c>OData</c>: -Select/-Expand/-Filter/-PageSize/-OrderBy.</summary>
     public string QueryParameters { get; init; } = Model.QueryStyles.Spec;
     /// <summary>Declared query parameters to leave out, e.g. a paging offset the engine sets itself.</summary>

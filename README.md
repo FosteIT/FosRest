@@ -27,7 +27,7 @@ PowerShell implementation above stays until the C# one reaches parity.
 |---|---|---|
 | `src/FosRest.Engine` | NuGet package `FosRest.Engine`: engines, sessions and auth, paging, errors | done |
 | `src/FosRest.Engine.PowerShell` | the `FosRest.Engine` PowerShell module (binary), and the base every generated module's cmdlets build on | done |
-| `src/FosRest.Generator`, `src/FosRest.Generator.Cli` | the `fosrest` dotnet tool: spec in, a client library and a binary module per API out, driven by a product JSON | Graph and Azure (OpenAPI top-level, Swagger, Azure catalog) done and compared against the PowerShell generator, see [docs/comparison.md](docs/comparison.md); JSON-RPC (FortiManager, FortiAnalyzer) done; every spec-driven FosRest.Modules family is built by it; OData `$metadata` next |
+| `src/FosRest.Generator`, `src/FosRest.Generator.Cli` | the `fosrest` dotnet tool: spec in, a client library and a binary module per API out, driven by a product JSON | Graph and Azure (OpenAPI top-level, Swagger, Azure catalog) done and compared against the PowerShell generator, see [docs/comparison.md](docs/comparison.md); JSON-RPC (FortiManager, FortiAnalyzer) done; OData `$metadata` (Business Central) done; every spec-driven FosRest.Modules family is built by it |
 
 Generated products are named `Fos.{Vendor}` in every language: the PowerShell module `Fos.TOPdesk` (cmdlets
 `Get-FosTOPdeskIncident`, assembly `Fos.TOPdesk.PowerShell.dll`), the NuGet package and namespace `Fos.TOPdesk`. FosRest
@@ -98,6 +98,18 @@ Changes from the PowerShell engine:
   without a cursor; a list with an offset parameter and a `totalCountPath` pages by raising the offset (UniFi Network).
 - `Connect-...  -SkipCertificateCheck` skips TLS validation for that session only - a device on a self-signed certificate,
   while other sessions of the engine keep validating.
+- OData `$metadata`: a source's spec may be a CSDL document (Business Central's API v2.0 and Automation API), read as
+  the REST API it amounts to. Entity sets become resources, or, when another set's entity type contains them, resources
+  below it (`/companies({companyId})/customers`). A document's own collections are below it (`salesOrders({id})/salesOrderLines`);
+  ones shared by many entity types stay at their set, and single-valued links are left to `$expand`. The Capabilities
+  annotations decide which writes exist. Bound actions are cmdlets (`Invoke-FosD365BCSalesInvoicePost` →
+  `.../salesInvoices({id})/Microsoft.NAV.post`). Keys are written OData's way, a string one quoted
+  (`features('{FeatureId}')`, a `'` in the value doubled), and an entity type's own name is the resource's singular
+  (`countriesRegions` is `CountryRegion`). A source's `basePath` puts the service below the engine's base URL
+  (`/v2.0`, `/microsoft/automation/v2.0`). An entity whose key has several properties gets a list only, for now.
+- Engines whose base URL depends on who signs in: `{TenantId}` and `{Environment}` in an engine's `baseUrl` are filled by
+  `Connect-... -TenantId -Environment` (Business Central's `https://api.businesscentral.dynamics.com/v2.0/{TenantId}/{Environment}/api`).
+  An engine's `ifMatch` goes with every PATCH, PUT and DELETE that sends none of its own (Business Central's `*`).
 - `"nounFromOperationId": true` (Meraki) names writes with no resource of their own after their operationId, verb and all:
   `rebootDevice` → `Restart-FosMerakiDevice`, `checkinNetworkSmDevices` → `Invoke-FosMerakiNetworkSmDevicesCheckin`.
 - `Get-Help` works for every cmdlet through a MAML help file (`en-US/<assembly>.dll-Help.xml`), written from the cmdlets' attributes and doc comments by `fosrest help-file`: for generated modules on every build, for FosRest.Engine by `tools/Update-EngineHelp.ps1` (a test fails while it is out of date).

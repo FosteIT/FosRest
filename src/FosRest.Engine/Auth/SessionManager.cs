@@ -38,7 +38,7 @@ public sealed class SessionManager
                 $"Engine '{config.Name}' would need a device code sign-in, and no one is here to enter the code: this context isn't interactive. " +
                 "Connect with a refresh token, client credentials or another scheme.");
 
-        var session = new Session { Engine = config.Name, AuthScheme = scheme, BaseUrl = NormalizeBaseUrl(options.BaseUrl), SkipCertificateCheck = options.SkipCertificateCheck };
+        var session = new Session { Engine = config.Name, AuthScheme = scheme, BaseUrl = NormalizeBaseUrl(options.BaseUrl ?? FillBaseUrl(config.BaseUrl, options)), SkipCertificateCheck = options.SkipCertificateCheck };
         var http = _context.GetHttpClient(config.SkipCertificateCheck || options.SkipCertificateCheck);
 
         switch (scheme)
@@ -233,6 +233,25 @@ public sealed class SessionManager
 
     /// <summary>Whether the engine's session was connected with <see cref="ConnectOptions.SkipCertificateCheck"/>.</summary>
     public bool SkipsCertificateCheck(string engine) => _sessions.TryGetValue(engine, out var s) && s.SkipCertificateCheck;
+
+    /// <summary>
+    /// The engine's base URL with its <c>{TenantId}</c> and <c>{Environment}</c> filled from the connect options, when it
+    /// has them and they fill all its placeholders; else null (the engine's own).
+    /// </summary>
+    private static string? FillBaseUrl(string baseUrl, ConnectOptions options)
+    {
+        if (!baseUrl.Contains('{')) return null;
+        var filled = baseUrl;
+        if (!string.IsNullOrEmpty(options.TenantId)) filled = filled.Replace("{TenantId}", Uri.EscapeDataString(options.TenantId), StringComparison.OrdinalIgnoreCase);
+        if (!string.IsNullOrEmpty(options.Environment)) filled = filled.Replace("{Environment}", Uri.EscapeDataString(options.Environment), StringComparison.OrdinalIgnoreCase);
+        if (filled.Contains('{'))
+        {
+            var missing = System.Text.RegularExpressions.Regex.Matches(filled, @"\{(\w+)\}").Select(m => "-" + m.Groups[1].Value);
+            if (filled != baseUrl) throw new ArgumentException($"The base URL '{baseUrl}' also needs {string.Join(", ", missing)}.");
+            return null;
+        }
+        return filled;
+    }
 
     private static string? NormalizeBaseUrl(string? baseUrl)
     {

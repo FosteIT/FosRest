@@ -90,6 +90,11 @@ public sealed record EngineConfig
     public bool EncodeFilter { get; init; }
     /// <summary>Send <c>ConsistencyLevel: eventual</c> whenever the resource asks for <c>$count=true</c> (Graph).</summary>
     public bool AddConsistencyLevel { get; init; }
+    /// <summary>
+    /// Sent as <c>If-Match</c> on every PATCH, PUT and DELETE that doesn't send its own: Business Central's <c>*</c>, which it
+    /// wants on updates and deletes (change whatever version is current). A caller's <c>If-Match</c> (an ETag) replaces it.
+    /// </summary>
+    public string? IfMatch { get; init; }
 
     // --- Paging. Three models: a next-page URL in the body or a Link header, or a computed page/cursor parameter.
 

@@ -82,7 +82,8 @@ public static partial class UriTools
 
     /// <summary>
     /// Replaces each <c>{name}</c> in a path template with its URL-escaped value. Throws when a placeholder has no value,
-    /// so a missing identifier fails loudly instead of hitting a wrong URL.
+    /// so a missing identifier fails loudly instead of hitting a wrong URL. A placeholder in single quotes is an OData string
+    /// key (<c>customers('{number}')</c>): a quote in its value is doubled, as OData escapes it.
     /// </summary>
     public static string ExpandPath(string template, IReadOnlyDictionary<string, string?> values) =>
         PlaceholderRegex().Replace(template, m =>
@@ -90,6 +91,8 @@ public static partial class UriTools
             var name = m.Groups[1].Value;
             if (!values.TryGetValue(name, out var value) || value is null)
                 throw new ArgumentException($"No value for path parameter '{name}' in '{template}'.", nameof(values));
+            var end = m.Index + m.Length;
+            if (m.Index > 0 && template[m.Index - 1] == '\'' && end < template.Length && template[end] == '\'') value = value.Replace("'", "''", StringComparison.Ordinal);
             return Uri.EscapeDataString(value);
         });
 

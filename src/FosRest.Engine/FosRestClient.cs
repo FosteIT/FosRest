@@ -235,7 +235,8 @@ public sealed class FosRestClient
         if (_context.Sessions.SkipsCertificateCheck(config.Name)) config = config with { SkipCertificateCheck = true };
         if (config.BaseUrl.Contains('{') && !IsAbsolute(request.Resource))
             throw new FosRestException(
-                $"Engine '{config.Name}' has no host of its own ('{config.BaseUrl}'): connect with a base URL, e.g. https://yourcompany.example.com.");
+                $"Engine '{config.Name}' has no host of its own ('{config.BaseUrl}'): connect with a base URL, e.g. https://yourcompany.example.com, " +
+                "or with what its placeholders take (-TenantId, -Environment).");
         var (body, contentType) = request.Method == HttpMethod.Get ? (null, null) : await ReadBodyAsync(request.Body, ct).ConfigureAwait(false);
         var http = _context.GetHttpClient(config.SkipCertificateCheck);
 
@@ -362,6 +363,8 @@ public sealed class FosRestClient
             message.Headers.TryAddWithoutValidation(config.AuthHeaderName, string.Format(System.Globalization.CultureInfo.InvariantCulture, config.AuthHeaderValueTemplate, token));
         if (config.AddConsistencyLevel && request.Resource.Contains("$count=true", StringComparison.OrdinalIgnoreCase))
             message.Headers.TryAddWithoutValidation("ConsistencyLevel", "eventual");
+        if (!string.IsNullOrEmpty(config.IfMatch) && (call.Send == HttpMethod.Patch || call.Send == HttpMethod.Put || call.Send == HttpMethod.Delete))
+            message.Headers.TryAddWithoutValidation("If-Match", config.IfMatch);
 
         var contentType = call.BodyContentType ?? request.ContentType;
         if (request.Headers is not null)

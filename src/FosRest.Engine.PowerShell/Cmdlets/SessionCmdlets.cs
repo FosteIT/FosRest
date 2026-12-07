@@ -78,6 +78,8 @@ public abstract class ConnectSessionCmdletBase : CredentialCmdletBase
     [Parameter] public string? BaseUrl { get; set; }
     /// <summary><para type="description">Don't validate this session's TLS certificates, for a device on a self-signed certificate, e.g. a UniFi console on its local address.</para></summary>
     [Parameter] public SwitchParameter SkipCertificateCheck { get; set; }
+    /// <summary><para type="description">Fills {Environment} in the engine's base URL, as -TenantId fills {TenantId}: a Business Central environment's name, e.g. Production or Sandbox.</para></summary>
+    [Parameter] public string? Environment { get; set; }
     /// <summary><para type="description">For auth scheme Custom; defaults to the engine's.</para></summary>
     [Parameter] public string? AuthPluginName { get; set; }
     /// <summary><para type="description">For auth scheme Custom: passed untouched to the plugin's -Login.</para></summary>
@@ -90,6 +92,7 @@ public abstract class ConnectSessionCmdletBase : CredentialCmdletBase
         var options = BuildOptions(MyInvocation.BoundParameters.ContainsKey(nameof(AuthScheme)) ? AuthScheme : null);
         options.DeviceCodeUrl = DeviceCodeUrl;
         options.BaseUrl = BaseUrl;
+        options.Environment = Environment;
         options.SkipCertificateCheck = SkipCertificateCheck;
         options.AuthPluginName = AuthPluginName;
         options.PluginParameters = PluginParams;
