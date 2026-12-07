@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 
 namespace FosRest.Generator.Model;
@@ -72,6 +73,12 @@ public sealed class ResourceConfig
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public OptionalPrefixConfig? OptionalPrefix { get; set; }
+    /// <summary>
+    /// Parameters every call sends, with no cmdlet parameter: ones the spec requires with a single value (FortiAnalyzer's
+    /// <c>apiver: 3</c>). A JSON-RPC engine's params fields, a REST engine's query parameters.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public JsonObject? FixedParameters { get; set; }
 
     [JsonIgnore]
     public bool IsListOnly => string.IsNullOrEmpty(IdParam) || string.IsNullOrEmpty(ResourcePathTemplate);

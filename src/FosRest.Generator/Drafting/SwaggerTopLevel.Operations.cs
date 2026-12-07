@@ -78,6 +78,7 @@ public static partial class SwaggerTopLevel
             Module = r.Module, Engine = r.Engine, Area = r.Area, Noun = r.Noun, ApiVersion = r.ApiVersion, Prefix = r.Prefix,
             QueryStyle = r.QueryStyle, Properties = properties, Operation = operation, OptionalPrefix = OptionalPrefix(op, basePath + path, basePath),
             DocsUrl = op.Obj("externalDocs").Str("url") is { Length: > 0 } url ? url : null,
+            FixedParameters = FixedParameters(op),
         };
         if (SpecText(op) is { } text) config.Docs = new Dictionary<string, string> { ["Operation"] = text };
         return config;

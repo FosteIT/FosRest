@@ -79,11 +79,11 @@ public class JsonRpcDraftingTests
         finally { Directory.Delete(dir, recursive: true); }
     }
 
-    private static SourceDefinition Source() => new()
+    private static SourceDefinition Source(string noun = "FortiManager{Parent}{Singular}", string collisionNoun = "FortiManager{Path}{Singular}") => new()
     {
         Kind = SourceKind.SwaggerTopLevel, Spec = "specs/*.json", Convention = CrudConvention.Rest, ScopeTokens = [], ServerUrl = ServerUrlMode.PathOnly,
         NestedResources = true, OperationCmdlets = true, QueryParameters = QueryStyles.Spec,
-        Module = "Fos.FortiManager", Noun = "FortiManager{Parent}{Singular}", CollisionNoun = "FortiManager{Path}{Singular}",
+        Module = "Fos.FortiManager", Noun = noun, CollisionNoun = collisionNoun,
         OptionalPathPrefixes =
         [
             new OptionalPathPrefix { Prefix = "/pm/config/adom/{adom}", Without = "/pm/config/global" },
@@ -202,6 +202,89 @@ public class JsonRpcDraftingTests
         var policy = Assert.Single((await Draft(Source(), ("policy.json", numbered.ToJsonString()))).Modules["Fos.FortiManager"], c => c.Operation is null);
         Assert.DoesNotContain(policy.Properties, p => p.RequiredForNew);
     }
+
+    /// <summary>
+    /// A spec as FortiAnalyzer's own modules are written: the path without the ADOM, the URL with it in its url field's enum
+    /// (<c>/logview/adom/&lt;adom-name&gt;/logsearch</c>), and an apiver every call must send.
+    /// </summary>
+    private static string AnalyzerSpec(params (string Key, string Url)[] operations)
+    {
+        var paths = new JsonObject();
+        foreach (var (key, url) in operations)
+        {
+            var parameters = new JsonArray();
+            foreach (Match m in Regex.Matches(key, @"\{([\w-]+)\}"))
+                parameters.Add(new JsonObject { ["name"] = m.Groups[1].Value, ["in"] = "path", ["required"] = true, ["type"] = "string" });
+            var fields = new JsonObject
+            {
+                ["url"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray(url) },
+                ["apiver"] = new JsonObject { ["type"] = "number", ["enum"] = new JsonArray(3) },
+                ["limit"] = new JsonObject { ["type"] = "integer" },
+            };
+            parameters.Add(new JsonObject
+            {
+                ["name"] = "body", ["in"] = "body",
+                ["schema"] = new JsonObject { ["properties"] = new JsonObject { ["params"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["required"] = new JsonArray("url", "apiver"), ["properties"] = fields } } } },
+            });
+            paths[key] = new JsonObject
+            {
+                ["post"] = new JsonObject
+                {
+                    ["parameters"] = parameters,
+                    ["responses"] = new JsonObject { ["200"] = new JsonObject { ["schema"] = new JsonObject { ["properties"] = new JsonObject { ["result"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["properties"] = new JsonObject { ["data"] = new JsonObject { ["type"] = "object" } } } } } } } },
+                },
+            };
+        }
+        return new JsonObject { ["swagger"] = "2.0", ["x-service-type"] = "json-rpc", ["basePath"] = "/jsonrpc", ["paths"] = paths }.ToJsonString();
+    }
+
+    [Fact]
+    public async Task The_url_its_spec_allows_puts_the_adom_back_and_a_parameter_with_one_value_is_sent_not_asked_for()
+    {
+        var spec = AnalyzerSpec(
+            ("/logview/logsearch(add)", "/logview/adom/<adom-name>/logsearch"),
+            ("/logview/logsearch/{tid}(get)", "/logview/adom/<adom-name>/logsearch/<tid>"),
+            ("/logview/logsearch/{tid}(delete)", "/logview/adom/<adom-name>/logsearch/<tid>"),
+            ("/soar/indicator/block(execute)", "/soar/adom/<adom-name>/indicator/block/"),
+            // The enum stops short of the path: the ADOM goes in, the rest follows.
+            ("/eventmgmt/mitre-attack-matrix/technique/{techid}(add)", "/eventmgmt/adom/<adom-name>/mitre-attack-matrix"),
+            // An enum that isn't the path with more to it is left alone.
+            ("/ioc/license/state(get)", "/ioc/license/state"),
+            ("/logview/pcapfile(get)", "/logview/logstats"));
+        var source = Source("FortiAnalyzer{Path}{Singular}", "FortiAnalyzer{Path}{Singular}");
+        source.OptionalPathPrefixes.Clear();
+        source.LocationPrefixes.Clear();
+        source.LocationPrefixes.Add("/*/adom/{adom}");
+        var result = await Draft(source, ("logview.json", spec));
+        var configs = result.Modules["Fos.FortiManager"];
+        string Name(ResourceConfig c) => c.Operation is { } o ? $"{o.Verb}-{c.Noun}" : $"{string.Join('/', c.Verbs)} {c.Noun}";
+        var byName = configs.ToDictionary(Name);
+
+        var search = byName["New-FortiAnalyzerLogviewLogsearch"];
+        Assert.Equal("/logview/adom/{Adom}/logsearch", search.Operation!.PathTemplate);
+        Assert.Equal("""{"apiver":3}""", search.FixedParameters?.ToJsonString());
+        Assert.Equal(["limit"], search.Operation.QueryParameters.Select(q => q.Name));
+        var results = Assert.Single(configs, c => c.Operation is null && c.Noun == "FortiAnalyzerLogviewLogsearch");
+        Assert.Equal("/logview/adom/{Adom}/logsearch/{Tid}", results.ResourcePathTemplate ?? results.ListPathTemplate);
+        Assert.Equal("""{"apiver":3}""", results.FixedParameters?.ToJsonString());
+        Assert.DoesNotContain(results.ListQueryParameters.Concat(results.GetQueryParameters), q => q.Name == "apiver");
+
+        var block = byName["Block-FortiAnalyzerSoarIndicator"].Operation!;
+        Assert.Equal(("/soar/adom/{Adom}/indicator/block", "execute"), (block.PathTemplate, block.RpcMethod));
+        Assert.Contains(configs, c => c.Operation?.PathTemplate == "/eventmgmt/adom/{Adom}/mitre-attack-matrix/technique/{Techid}");
+        Assert.Contains(configs, c => c.ListPathTemplate == "/ioc/license/state");
+        Assert.Contains(configs, c => c.ListPathTemplate == "/logview/pcapfile");
+    }
+
+    [Theory]
+    [InlineData("/logview/adom/{adom}/logsearch", "/logview/logsearch")]
+    [InlineData("/report/adom/{adom}/config/chart/{chart_name}/table-columns", "/report/config/chart/{chart_name}/table-columns")]
+    // An action on the ADOM itself is the module's.
+    [InlineData("/report/adom", "/report")]
+    [InlineData("/report/run", "/report/run")]
+    [InlineData("/cli/global/system/dns", "/system/dns")]
+    public void A_location_prefix_may_have_any_segment_where_it_says_star(string path, string named) =>
+        Assert.Equal(named, ProductDrafter.NamedPath(path, ["/*/adom/{adom}", "/cli/global"]));
 
     private static string Write(string spec)
     {

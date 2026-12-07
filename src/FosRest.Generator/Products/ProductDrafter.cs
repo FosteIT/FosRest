@@ -425,17 +425,22 @@ public static partial class ProductDrafter
     /// The part of a path that names its resource: after the first of <paramref name="prefixes"/> it starts with (a
     /// <see cref="SourceDefinition.LocationPrefixes"/> or <see cref="SourceDefinition.OptionalPathPrefixes"/> one), which
     /// says where the resource lives rather than what it is - FortiManager's <c>/pm/config/adom/{adom}/obj/firewall/address</c>
-    /// is named by <c>/firewall/address</c>.
+    /// is named by <c>/firewall/address</c>. A <c>*</c> in a prefix is any one segment, and stays: FortiAnalyzer's
+    /// <c>/*/adom/{adom}</c> names <c>/logview/adom/{adom}/logsearch</c> by <c>/logview/logsearch</c>.
     /// </summary>
-    private static string NamedPath(string path, IEnumerable<string> prefixes)
+    internal static string NamedPath(string path, IEnumerable<string> prefixes)
     {
-        var shape = PathShape.Of(path);
+        var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var shape = PathShape.Of(path).Split('/', StringSplitOptions.RemoveEmptyEntries);
         foreach (var prefix in prefixes)
         {
-            var start = PathShape.Of(prefix);
-            if (!shape.StartsWith(start + "/", StringComparison.Ordinal)) continue;
-            var skip = start.Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
-            return "/" + string.Join('/', path.Split('/', StringSplitOptions.RemoveEmptyEntries).Skip(skip));
+            var start = PathShape.Of(prefix).Split('/', StringSplitOptions.RemoveEmptyEntries);
+            // The prefix's collection is a location too (an action on /report/adom/{adom} is named from /report/adom).
+            if (start.Contains("*") && start.Length == shape.Length + 1 && start[^1] == "{}") start = start[..^1];
+            // Something must be left to name it by: more of the path, or the prefix's own * segments.
+            if (start.Length > shape.Length || start.Length == shape.Length && !start.Contains("*")
+                || start.Where((s, i) => s != "*" && s != shape[i]).Any()) continue;
+            return "/" + string.Join('/', segments.Where((_, i) => i >= start.Length || start[i] == "*"));
         }
         return path;
     }

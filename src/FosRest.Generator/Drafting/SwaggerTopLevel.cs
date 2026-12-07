@@ -177,6 +177,7 @@ public static partial class SwaggerTopLevel
                 QueryStyle = r.QueryStyle,
                 ListQueryParameters = spec ? QueryParameters(document, paths.Prop(r.ListPath).Prop("get"), [], hidden, r.Noun, log) : [],
                 OffsetParameter = DeclaredParameter(document, paths.Prop(r.ListPath).Prop("get"), r.OffsetParameters),
+                FixedParameters = FixedParameters(paths.Prop(r.ListPath).Prop("get")),
             };
         }
 
@@ -284,7 +285,20 @@ public static partial class SwaggerTopLevel
             ListQueryParameters = spec ? QueryParameters(document, listOps.Prop("get"), Naming.PathParams(listPath), hidden, r.Noun, log) : [],
             OffsetParameter = DeclaredParameter(document, listOps.Prop("get"), r.OffsetParameters),
             GetQueryParameters = spec ? QueryParameters(document, itemOps.Prop("get"), allPathParams, hidden, r.Noun, log) : [],
+            FixedParameters = FixedParameters(listOps.Prop("get"), listOps.Prop("post"), itemOps.Prop("get"), itemOps.Prop("put"), itemOps.Prop("patch"), itemOps.Prop("delete")),
         };
+    }
+
+    /// <summary>The <see cref="JsonRpcSpec.FixedExtension"/> fields of the operations, together; null if none has any.</summary>
+    internal static JsonObject? FixedParameters(params JsonNode?[] operations)
+    {
+        JsonObject? all = null;
+        foreach (var (name, value) in operations.SelectMany(o => o.Obj(JsonRpcSpec.FixedExtension) ?? []))
+        {
+            all ??= [];
+            all[name] = value?.DeepClone();
+        }
+        return all;
     }
 
     /// <summary>

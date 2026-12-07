@@ -92,6 +92,30 @@ public class JsonRpcTests
     }
 
     [Fact]
+    public async Task Fixed_parameters_go_with_every_call_typed_as_params_fields_and_as_query_parameters_on_rest()
+    {
+        // FortiAnalyzer's apiver: 3, a number, beside whatever the caller asked for.
+        var http = new FakeHttp(_ => Answer("[]"));
+        var ctx = Context(http, Engine());
+        await ctx.Sessions.ConnectAsync("Fmg", new ConnectOptions { ApiKey = "key" });
+        var query = new Query { Loadsub = 0 };
+        await ctx.Client.ListAsync(new FosRestRequest
+        {
+            Engine = "Fmg", Resource = query.Apply("/logview/adom/root/logsearch/7"), Query = query, FixedParameters = new JsonObject { ["apiver"] = 3 },
+        });
+        await ctx.Client.SendAsync(new FosRestRequest { Engine = "Fmg", Method = HttpMethod.Delete, Resource = "/logview/adom/root/logsearch/7", FixedParameters = new JsonObject { ["apiver"] = 3 } });
+        Assert.Equal("""{"url":"/logview/adom/root/logsearch/7","loadsub":0,"apiver":3}""", Envelope(http.Requests[0])["params"]![0]!.ToJsonString());
+        Assert.Equal("""{"url":"/logview/adom/root/logsearch/7","apiver":3}""", Envelope(http.Requests[1])["params"]![0]!.ToJsonString());
+
+        var rest = new FakeHttp(_ => FakeHttp.Json("{}"));
+        var restContext = FakeHttp.Context(rest);
+        restContext.Engines.Register(new EngineConfig { Name = "Rest", BaseUrl = "https://api.test/", AuthScheme = AuthScheme.ApiKey, ItemsPaths = [] });
+        await restContext.Sessions.ConnectAsync("Rest", new ConnectOptions { ApiKey = "key" });
+        await restContext.Client.SendAsync(new FosRestRequest { Engine = "Rest", Resource = "/things?a=1", FixedParameters = new JsonObject { ["apiver"] = 3, ["kind"] = "x y" } });
+        Assert.Equal("https://api.test/things?a=1&apiver=3&kind=x%20y", rest.Requests[0].Uri.AbsoluteUri);
+    }
+
+    [Fact]
     public async Task An_error_status_is_an_error_and_not_found_codes_can_be_empty()
     {
         var http = new FakeHttp(_ => Answer(null, -3, "Object does not exist"));

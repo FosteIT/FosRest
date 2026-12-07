@@ -164,7 +164,8 @@ public sealed class SourceDefinition
     /// <summary>
     /// Path prefixes that say where a resource lives rather than what it is, left out of its noun (as an
     /// <see cref="OptionalPathPrefixes"/> prefix is): FortiManager's <c>/cli/global</c>, so <c>/cli/global/system/dns</c> is
-    /// SystemDns. Placeholder names don't matter.
+    /// SystemDns. Placeholder names don't matter; a <c>*</c> segment is any one, and stays in the noun (FortiAnalyzer's
+    /// <c>/*/adom/{adom}</c>: <c>/logview/adom/{adom}/logsearch</c> is LogviewLogsearch).
     /// </summary>
     public List<string> LocationPrefixes { get; init; } = [];
 }

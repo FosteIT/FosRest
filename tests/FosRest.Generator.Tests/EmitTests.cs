@@ -90,11 +90,13 @@ public class EmitTests
             ListPathTemplate = "/pm/config/adom/{Adom}/obj/firewall/address", ResourcePathTemplate = "/pm/config/adom/{Adom}/obj/firewall/address/{Address}",
             IdParam = "Address", Verbs = ["Get", "Remove"], OptionalPrefix = optional, QueryStyle = QueryStyles.Spec,
             ListQueryParameters = [new() { Name = "fields", Param = "Fields", Type = PropertyTypes.Json }],
+            FixedParameters = new System.Text.Json.Nodes.JsonObject { ["apiver"] = 3 },
         };
         var copy = new ResourceConfig
         {
             Module = "Fos.FortiManager", Engine = "FortiManager", Noun = "FortiManagerFirewallAddress", Prefix = "Fos", OptionalPrefix = optional,
             Operation = new OperationConfig { Verb = "Copy", Method = "POST", PathTemplate = "/pm/config/adom/{Adom}/obj/firewall/address/{Address}", RpcMethod = "clone" },
+            FixedParameters = new System.Text.Json.Nodes.JsonObject { ["apiver"] = 3 },
         };
         var m = ModuleModel.Create(Product, "Fos.FortiManager", [address, copy]);
 
@@ -107,8 +109,12 @@ public class EmitTests
         // A JSON query parameter takes any object and sends it as JSON.
         Assert.Contains("public object? Fields { get; set; }", cmdlets);
 
+        // Parameters every call sends (FortiAnalyzer's apiver): on the list, get and delete, and on the operation.
+        const string Fixed = """fixedParameters: (JsonObject)JsonNode.Parse("{\"apiver\":3}")!""";
+        Assert.Equal(3, client.Split(Fixed).Length - 1);
         var operation = m.Operations.Single();
         Assert.Contains("rpcMethod: \"clone\"", ClientEmitter.Operation(m, operation));
+        Assert.Contains(Fixed, ClientEmitter.Operation(m, operation));
         Assert.Contains("""(string.IsNullOrEmpty(this.Adom) ? $"/pm/config/global/obj/firewall/address/{Uri.EscapeDataString(this.Address)}" : """, CmdletEmitter.Operation(m, operation));
     }
 

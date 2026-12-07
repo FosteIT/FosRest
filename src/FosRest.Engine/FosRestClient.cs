@@ -42,6 +42,11 @@ public sealed class FosRestRequest
     /// (an array as an array, a number as a number) rather than reading them back off the URL.
     /// </summary>
     public FosRestQuery? Query { get; init; }
+    /// <summary>
+    /// Parameters every call of the operation sends, whatever the caller gives (FortiAnalyzer's <c>apiver: 3</c>): a
+    /// JSON-RPC engine's params fields, as they are typed; a REST engine's query parameters. Neither is changed.
+    /// </summary>
+    public JsonObject? FixedParameters { get; init; }
 }
 
 /// <summary>
@@ -247,7 +252,12 @@ public sealed class FosRestClient
             return new Call(request, config, endpoint, inBody ? null : token, envelope, "application/json", host, http, HttpMethod.Post, new RpcCall(rpc, method, url));
         }
 
-        var uri = BuildRequestUri(config, request.Resource, apiVersion);
+        var resource = request.Resource;
+        foreach (var (name, value) in request.FixedParameters ?? [])
+        {
+            if (value is not null) resource = UriTools.SetQueryParam(resource, name, value.GetValueKind() == JsonValueKind.String ? value.GetValue<string>() : value.ToJsonString());
+        }
+        var uri = BuildRequestUri(config, resource, apiVersion);
         host.WriteVerbose($"[{config.Name}] {request.Method.Method} {uri}");
         return new Call(request, config, uri, token, body, contentType, host, http, request.Method);
     }

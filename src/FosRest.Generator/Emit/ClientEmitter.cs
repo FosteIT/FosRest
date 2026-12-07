@@ -43,9 +43,9 @@ internal static class ClientEmitter
 
         w.Line("internal EngineConfig EngineConfigFor(string engine) => Context.Engines.Get(engine);").Line();
         w.Line("internal FosRestRequest Request(string engine, HttpMethod method, string resource, string? apiVersion, object? body = null, string? offsetParameter = null, string? contentType = null,");
-        w.Line("    FosRestQuery? query = null, string? rpcMethod = null) =>");
+        w.Line("    FosRestQuery? query = null, string? rpcMethod = null, System.Text.Json.Nodes.JsonObject? fixedParameters = null) =>");
         w.Line("    new() { Engine = engine, Method = method, Resource = resource, ApiVersion = apiVersion, Body = body, OffsetParameter = offsetParameter, ContentType = contentType ?? \"application/json\",");
-        w.Line("        Query = query, RpcMethod = rpcMethod };");
+        w.Line("        Query = query, RpcMethod = rpcMethod, FixedParameters = fixedParameters };");
 
         foreach (var r in m.Resources)
         {
@@ -127,7 +127,7 @@ internal static class ClientEmitter
             _ => "body",
         };
         var contentType = op.ContentType is { } ct ? $", contentType: {Naming.Literal(ct)}" : "";
-        var carried = (o.QueryClass is null ? "" : ", query: query") + (op.RpcMethod is { } rpc ? $", rpcMethod: {Naming.Literal(rpc)}" : "");
+        var carried = (o.QueryClass is null ? "" : ", query: query") + (op.RpcMethod is { } rpc ? $", rpcMethod: {Naming.Literal(rpc)}" : "") + Fixed(c);
         w.Line($"var request = _client.Request({Naming.Literal(c.Engine)}, HttpMethod.{o.HttpMethod}, resource, apiVersion, {body}{contentType}{carried});");
         w.Line("return _client.Context.Client.SendAsync(request, _client.Host, cancellationToken);");
         w.Close();
@@ -194,7 +194,7 @@ internal static class ClientEmitter
             Checks(r.ListParams);
             w.Line($"var resource = {ApplyQuery(r, r.ListQueryClass, Path(r.ListPath))};");
             var offset = c.OffsetParameter is { } o ? $", offsetParameter: {Naming.Literal(o)}" : "";
-            w.Line($"return _client.Context.Client.StreamAsync(_client.Request(Engine, HttpMethod.Get, resource, apiVersion{offset}{QueryOf(r.ListQueryClass)}), _client.Host, cancellationToken);");
+            w.Line($"return _client.Context.Client.StreamAsync(_client.Request(Engine, HttpMethod.Get, resource, apiVersion{offset}{QueryOf(r.ListQueryClass)}{Fixed(c)}), _client.Host, cancellationToken);");
             w.Close();
 
             if (!r.IsListOnly)
@@ -205,7 +205,7 @@ internal static class ClientEmitter
                 w.Open($"public Task<JsonNode?> {getMethod}({getParameters})");
                 Checks(r.ItemParams);
                 w.Line($"var resource = {ApplyQuery(r, r.GetQueryClass, Path(r.ItemPath!))};");
-                w.Line($"return _client.Context.Client.SendAsync(_client.Request(Engine, HttpMethod.Get, resource, apiVersion{QueryOf(r.GetQueryClass)}), _client.Host, cancellationToken);");
+                w.Line($"return _client.Context.Client.SendAsync(_client.Request(Engine, HttpMethod.Get, resource, apiVersion{QueryOf(r.GetQueryClass)}{Fixed(c)}), _client.Host, cancellationToken);");
                 w.Close();
             }
         }
@@ -221,7 +221,7 @@ internal static class ClientEmitter
             Checks(r.CreateParams);
             w.Line("ArgumentNullException.ThrowIfNull(body);");
             if (required.Count > 0) w.Line($"body.EnsureSet({string.Join(", ", required)});");
-            w.Line($"var request = _client.Request(Engine, HttpMethod.{(r.CreatesWithPut ? "Put" : "Post")}, {Path(r.CreatePath)}, apiVersion, body.ToJson());");
+            w.Line($"var request = _client.Request(Engine, HttpMethod.{(r.CreatesWithPut ? "Put" : "Post")}, {Path(r.CreatePath)}, apiVersion, body.ToJson(){Fixed(c)});");
             w.Line("return _client.Context.Client.SendAsync(request, _client.Host, cancellationToken);");
             w.Close();
         }
@@ -235,7 +235,7 @@ internal static class ClientEmitter
             w.Open($"public Task<JsonNode?> {updateMethod}({updateParameters})");
             Checks(r.ItemParams);
             w.Line("ArgumentNullException.ThrowIfNull(body);");
-            w.Line($"var request = _client.Request(Engine, HttpMethod.{r.UpdateMethod}, {Path(r.ItemPath!)}, apiVersion, body.ToJson());");
+            w.Line($"var request = _client.Request(Engine, HttpMethod.{r.UpdateMethod}, {Path(r.ItemPath!)}, apiVersion, body.ToJson(){Fixed(c)});");
             w.Line("return _client.Context.Client.SendAsync(request, _client.Host, cancellationToken);");
             w.Close();
         }
@@ -245,7 +245,7 @@ internal static class ClientEmitter
             w.Line().Doc($"Deletes a {Naming.XmlDoc(c.Noun)}."); SpecRemarks(w, c, "Remove");
             w.Open($"public Task DeleteAsync({Args(r.ItemParams)}{Tail})");
             Checks(r.ItemParams);
-            w.Line($"return _client.Context.Client.SendAsync(_client.Request(Engine, HttpMethod.Delete, {Path(r.ItemPath!)}, apiVersion), _client.Host, cancellationToken);");
+            w.Line($"return _client.Context.Client.SendAsync(_client.Request(Engine, HttpMethod.Delete, {Path(r.ItemPath!)}, apiVersion{Fixed(c)}), _client.Host, cancellationToken);");
             w.Close();
         }
         w.Close();
@@ -324,6 +324,14 @@ internal static class ClientEmitter
         FosRest.Engine.JsonRpcConfig rpc => Initializer(rpc, new FosRest.Engine.JsonRpcConfig(), []),
         _ => throw new NotSupportedException($"{name} of type {value.GetType().Name} can't be emitted."),
     };
+
+    /// <summary>
+    /// The request argument for the parameters every call sends (<see cref="ResourceConfig.FixedParameters"/>), or nothing:
+    /// a fresh object each call, so no caller can change another's.
+    /// </summary>
+    private static string Fixed(ResourceConfig c) => c.FixedParameters is { } values
+        ? $", fixedParameters: (JsonObject)JsonNode.Parse({Naming.Literal(values.ToJsonString())})!"
+        : "";
 
     /// <summary>A path as a C# expression; with an optional prefix, the path without it when its parameter is null or empty.</summary>
     private static string PathOf(string template, Model.OptionalPrefixConfig? optional)

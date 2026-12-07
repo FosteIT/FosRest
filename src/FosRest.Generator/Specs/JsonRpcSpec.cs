@@ -48,6 +48,8 @@ public static partial class JsonRpcSpec
     /// not a <c>sequence</c>, a number the server gives.
     /// </summary>
     public const string KeyExtension = "x-fosrest-key";
+    /// <summary>On an operation: the params fields it always sends, the spec requiring each with a single value (FortiAnalyzer's <c>apiver: 3</c>).</summary>
+    public const string FixedExtension = "x-fosrest-fixed";
 
     /// <summary>The JSON-RPC methods the HTTP methods stand for.</summary>
     public static readonly IReadOnlyDictionary<string, string> HttpMethods = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -64,6 +66,53 @@ public static partial class JsonRpcSpec
     [GeneratedRegex(@"^(?<table>.+)/\{[^/{}]+\}$")]
     private static partial Regex TrailingPlaceholder();
 
+    [GeneratedRegex(@"\{([^/{}]+)\}")]
+    private static partial Regex Placeholder();
+
+    /// <summary>
+    /// The URL an operation sends: the first value its <c>url</c> field's <c>enum</c> allows that is <paramref name="path"/>
+    /// with segment pairs added, <c>/adom/&lt;adom-name&gt;</c> - its placeholders the path's, the added ones named after
+    /// the segment before them (<c>{adom}</c>), and the rest of the path after it if the value stops short. Otherwise the
+    /// path: FortiManager's specs have no such enum.
+    /// </summary>
+    internal static string RealUrl(JsonObject document, JsonObject operation, string path)
+    {
+        foreach (var p in operation.Arr("parameters") ?? [])
+        {
+            if (!string.Equals(p.Str("in"), "body", StringComparison.OrdinalIgnoreCase)) continue;
+            var url = Resolve(document, Resolve(document, Resolve(document, Resolve(document, p.Prop("schema")).Obj("properties").Prop("params")).Prop("items")).Obj("properties").Prop("url"));
+            foreach (var value in url.Arr("enum") ?? [])
+            {
+                if (value.AsString() is { } candidate && Match(path, candidate) is { } matched) return matched;
+            }
+        }
+        return path;
+
+        static bool IsPlaceholder(string segment) => segment.Length > 2 && (segment[0] == '{' && segment[^1] == '}' || segment[0] == '<' && segment[^1] == '>');
+        static string? Match(string path, string candidate)
+        {
+            var spec = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var real = candidate.Split('/', StringSplitOptions.RemoveEmptyEntries);
+            var result = new List<string>();
+            int i = 0, j = 0, added = 0;
+            while (i < real.Length)
+            {
+                if (j < spec.Length && (spec[j] == real[i] || IsPlaceholder(spec[j]) && IsPlaceholder(real[i]))) { result.Add(spec[j]); i++; j++; }
+                else if (i + 1 < real.Length && !IsPlaceholder(real[i]) && IsPlaceholder(real[i + 1]) && real[i + 1][1..^1].StartsWith(real[i], StringComparison.Ordinal))
+                {
+                    result.Add(real[i]);
+                    result.Add("{" + real[i] + "}");
+                    i += 2;
+                    added++;
+                }
+                else return null;
+            }
+            // The enum may stop short of the path (FortiAnalyzer's mitre-attack-matrix/technique/{techid} names only
+            // .../mitre-attack-matrix): with the pair added, the rest of the path follows.
+            return j == spec.Length || added > 0 ? "/" + string.Join('/', result.Concat(spec.Skip(j))) : null;
+        }
+    }
+
     /// <summary>The document as REST. <paramref name="optionalPrefixes"/> fold a path into its twin under the prefix.</summary>
     public static JsonObject ToRest(JsonObject document, IReadOnlyList<OptionalPathPrefix>? optionalPrefixes = null)
     {
@@ -73,7 +122,9 @@ public static partial class JsonRpcSpec
         {
             var match = PathMethod().Match(key);
             if (!match.Success || item.Obj("post") is not { } operation) continue;
-            var url = match.Groups["url"].Value;
+            // The spec's path, or the URL its url field allows when that is the path with more to it (FortiAnalyzer's
+            // /logview/logsearch is /logview/adom/<adom-name>/logsearch).
+            var url = RealUrl(document, operation, match.Groups["url"].Value);
             if (!byUrl.TryGetValue(url, out var methods)) { byUrl[url] = methods = []; urls.Add(url); }
             methods.Add((match.Groups["method"].Value.ToLowerInvariant(), operation));
         }
@@ -99,10 +150,10 @@ public static partial class JsonRpcSpec
                 if (method is "set" or "update" or "delete" && tables.Contains(url)) continue;
                 string path, verb;
                 if (HttpMethods.TryGetValue(method, out var http)) (path, verb) = (url, http);
-                else if (method == "exec" && !hasAdd) (path, verb) = (url, "post");
+                else if (method is "exec" or "execute" && !hasAdd) (path, verb) = (url, "post");
                 else (path, verb) = ($"{url.TrimEnd('/')}/{method}", "post");
 
-                var rest = Operation(document, operation, method, verb);
+                var rest = Operation(document, operation, method, verb, url);
                 if (!HttpMethods.ContainsKey(method)) rest[RpcMethodExtension] = method;
                 if (path != url) rest[RpcSuffixExtension] = path[url.TrimEnd('/').Length..];
                 var item = PathItem(path);
@@ -161,7 +212,7 @@ public static partial class JsonRpcSpec
     }
 
     /// <summary>One REST operation from a JSON-RPC one: its path parameters, params fields as query parameters, data as body and response.</summary>
-    private static JsonObject Operation(JsonObject document, JsonObject operation, string method, string verb)
+    private static JsonObject Operation(JsonObject document, JsonObject operation, string method, string verb, string url)
     {
         var rest = new JsonObject();
         foreach (var name in new[] { "summary", "description", "tags", "externalDocs", "deprecated" })
@@ -181,11 +232,19 @@ public static partial class JsonRpcSpec
             }
             if (!string.Equals(parameter.Str("in"), "body", StringComparison.OrdinalIgnoreCase)) continue;
 
-            var fields = Resolve(document, Resolve(document, Resolve(document, parameter.Prop("schema")).Obj("properties").Prop("params")).Prop("items")).Obj("properties");
-            foreach (var (name, field) in fields ?? [])
+            var item = Resolve(document, Resolve(document, Resolve(document, parameter.Prop("schema")).Obj("properties").Prop("params")).Prop("items"));
+            var required = item.Arr("required")?.Select(n => n.AsString()).OfType<string>().ToHashSet(StringComparer.Ordinal) ?? [];
+            foreach (var (name, field) in item.Obj("properties") ?? [])
             {
                 if (name == "url") continue;
                 if (name == "data") { data = field; continue; }
+                // Required, and only one value allowed: sent as it is, not asked for.
+                if (required.Contains(name) && Resolve(document, field).Prop("enum") is JsonArray { Count: 1 } only)
+                {
+                    if (rest[FixedExtension] is not JsonObject fixedFields) rest[FixedExtension] = fixedFields = [];
+                    fixedFields[name] = only[0]?.DeepClone();
+                    continue;
+                }
                 parameters.Add(QueryParameter(document, name, field));
             }
         }
@@ -200,6 +259,13 @@ public static partial class JsonRpcSpec
                 if (Key(document, items) is { } key) rest[KeyExtension] = key;
             }
             parameters.Add(new JsonObject { ["name"] = "body", ["in"] = "body", ["required"] = true, ["schema"] = schema });
+        }
+        // A placeholder the URL has beyond the spec path's (FortiAnalyzer's ADOM) is a path parameter too.
+        foreach (Match m in Placeholder().Matches(url))
+        {
+            var name = m.Groups[1].Value;
+            if (!parameters.Any(p => p.Str("in") == "path" && p.Str("name") == name))
+                parameters.Insert(0, new JsonObject { ["name"] = name, ["in"] = "path", ["required"] = true, ["type"] = "string" });
         }
         rest["parameters"] = parameters;
 

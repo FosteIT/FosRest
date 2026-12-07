@@ -83,8 +83,19 @@ internal static class JsonRpc
         return string.Join('/', path.Split('/').Select(s => Uri.UnescapeDataString(s).Replace("/", "\\/", StringComparison.Ordinal)));
     }
 
-    /// <summary>The query parameters as params fields: typed from the request's query, else read from the query string.</summary>
+    /// <summary>
+    /// The query parameters as params fields: typed from the request's query, else read from the query string; then the
+    /// request's fixed parameters, as they are.
+    /// </summary>
     public static JsonObject Fields(FosRestRequest request)
+    {
+        var fields = QueryFields(request);
+        foreach (var (name, value) in request.FixedParameters ?? [])
+            fields[name] = value?.DeepClone();
+        return fields;
+    }
+
+    private static JsonObject QueryFields(FosRestRequest request)
     {
         if (request.Query is { } typed) return typed.ToJson();
         var fields = new JsonObject();
