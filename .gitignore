@@ -22,3 +22,10 @@ bin/
 obj/
 artifacts/
 TestResults/
+
+## What the PowerShell generator's baseline builds write (tools/baseline-builds, run by Compare-Microsoft.ps1 -RunOldBuilds)
+tools/baseline-builds/*/out/
+tools/baseline-builds/*/api-docs/
+tools/baseline-builds/*/ResourceConfig/
+tools/baseline-builds/*/.cache/
+tools/baseline-builds/*/build-log.txt

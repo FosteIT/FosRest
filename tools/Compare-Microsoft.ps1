@@ -14,10 +14,11 @@
     Levels 2 and 3 run on modules the C# generator built from the PowerShell generator's own resource configs (so
     they test the emitter and engine alone), and for Graph also on the C# generator's own drafts.
 
-    Needs the PowerShell generator's output first: -RunOldBuilds runs FosRest.Modules' PS.Graph and PS.Azure build.ps1
-    and snapshots out/ and ResourceConfig/ into artifacts/baseline/.
+    Needs the PowerShell generator's output first: -RunOldBuilds runs its Graph and Azure builds (tools/baseline-builds,
+    the PS.Graph and PS.Azure build.ps1 FosRest.Modules used to have) and snapshots out/ and ResourceConfig/ into
+    artifacts/baseline/.
 .PARAMETER ModulesRepo
-    The FosRest.Modules checkout: its PS.Graph and PS.Azure build.ps1 make the baseline, and their api-docs spec caches are reused.
+    The FosRest.Modules checkout: the spec caches of its Fos.Graph and Fos.Azure builds are reused.
 .PARAMETER AzureServices
     The Azure services to compare.
 .PARAMETER RunOldBuilds
@@ -47,14 +48,15 @@ function Invoke-Native([string]$File, [string[]]$Arguments) {
 
 if ($RunOldBuilds) {
     Write-Host 'Running the PowerShell generator (PS.Graph, PS.Azure)...' -ForegroundColor Cyan
-    & (Join-Path $ModulesRepo 'PS.Graph\build.ps1') -Only PS.Graph -Clean
-    & (Join-Path $ModulesRepo 'PS.Azure\build.ps1') -Service $AzureServices -Clean
+    $oldBuilds = Join-Path $PSScriptRoot 'baseline-builds'
+    & (Join-Path $oldBuilds 'PS.Graph\build.ps1') -Only PS.Graph -Clean
+    & (Join-Path $oldBuilds 'PS.Azure\build.ps1') -Service $AzureServices -Clean
     Remove-Item $baseline -Recurse -Force -ErrorAction SilentlyContinue
     New-Item -ItemType Directory -Force -Path "$baseline\Graph", "$baseline\Azure" | Out-Null
-    Copy-Item (Join-Path $ModulesRepo 'PS.Graph\out') "$baseline\Graph\out" -Recurse
+    Copy-Item (Join-Path $oldBuilds 'PS.Graph\out') "$baseline\Graph\out" -Recurse
     Copy-Item (Join-Path $root 'FosRest\ResourceConfig\PS-Graph-bulk.json') "$baseline\Graph\"
-    Copy-Item (Join-Path $ModulesRepo 'PS.Azure\out') "$baseline\Azure\out" -Recurse
-    Copy-Item (Join-Path $ModulesRepo 'PS.Azure\ResourceConfig') "$baseline\Azure\ResourceConfig" -Recurse
+    Copy-Item (Join-Path $oldBuilds 'PS.Azure\out') "$baseline\Azure\out" -Recurse
+    Copy-Item (Join-Path $oldBuilds 'PS.Azure\ResourceConfig') "$baseline\Azure\ResourceConfig" -Recurse
 }
 if (-not (Test-Path "$baseline\Graph\PS-Graph-bulk.json") -or -not (Test-Path "$baseline\Azure\ResourceConfig")) {
     throw "No PowerShell generator output in $baseline - run with -RunOldBuilds."
@@ -70,8 +72,8 @@ $oldEngine = Join-Path $root 'FosRest.Engine\FosRest.Engine.psd1'
 $graphProduct = Join-Path $PSScriptRoot 'compare-products\graph.json'
 $azureProduct = Join-Path $PSScriptRoot 'compare-products\azure.json'
 # Reuse the specs FosRest.Modules' builds already downloaded.
-$graphCache = @('--spec-cache', (Join-Path $ModulesRepo 'PS.Graph\api-docs'))
-$azureCache = @('--spec-cache', (Join-Path $ModulesRepo 'PS.Azure\api-docs'), '--azure-repo-cache', (Join-Path $ModulesRepo 'PS.Azure\.cache'))
+$graphCache = @('--spec-cache', (Join-Path $ModulesRepo 'Fos.Graph\api-docs'))
+$azureCache = @('--spec-cache', (Join-Path $ModulesRepo 'Fos.Azure\api-docs'), '--azure-repo-cache', (Join-Path $ModulesRepo 'Fos.Azure\.cache'))
 $services = $AzureServices -join ','
 
 Write-Host '1. Resource configs' -ForegroundColor Cyan
