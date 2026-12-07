@@ -58,6 +58,8 @@ public abstract class InvokeRequestCmdletBase : AsyncPSCmdlet
     [Parameter] public string? APIVersion { get; set; }
     /// <summary><para type="description">The request body's content type. Default application/json.</para></summary>
     [Parameter] public string ContentType { get; set; } = "application/json";
+    /// <summary><para type="description">For a JSON-RPC engine: the method to send rather than the one -Get, -Post, -Put, -Patch or -Delete stands for, e.g. exec.</para></summary>
+    [Parameter] [ValidateNotNullOrEmpty] public string? RpcMethod { get; set; }
 
     protected override async Task ProcessRecordAsync()
     {
@@ -80,6 +82,7 @@ public abstract class InvokeRequestCmdletBase : AsyncPSCmdlet
             ContentType = ContentType,
             ApiVersion = APIVersion,
             AccessToken = AccessToken,
+            RpcMethod = RpcMethod,
             Headers = Headers?.Cast<DictionaryEntry>().ToDictionary(e => e.Key.ToString()!, e => e.Value?.ToString() ?? string.Empty, StringComparer.OrdinalIgnoreCase),
         };
 

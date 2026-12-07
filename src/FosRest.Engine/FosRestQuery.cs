@@ -1,5 +1,6 @@
 using System.Collections;
 using System.Globalization;
+using System.Text.Json.Nodes;
 
 namespace FosRest.Engine;
 
@@ -39,7 +40,7 @@ public abstract class FosRestQuery
         foreach (var name in _order)
         {
             var (value, explode) = _values[name];
-            if (value is IEnumerable list and not string)
+            if (value is IEnumerable list and not string and not JsonNode)
             {
                 var items = list.Cast<object?>().Select(Format).ToList();
                 if (explode) { foreach (var item in items) yield return new(name, item); }
@@ -67,11 +68,40 @@ public abstract class FosRestQuery
     private static string Format(object? value) => value switch
     {
         null => "",
+        // JSON (an object or array a parameter takes) as compact JSON; a JSON string as its text.
+        JsonValue v when v.GetValueKind() == System.Text.Json.JsonValueKind.String => v.GetValue<string>(),
+        JsonNode n => n.ToJsonString(),
         bool b => b ? "true" : "false",
         DateTime dt => dt.ToString("o", CultureInfo.InvariantCulture),
         DateTimeOffset dto => dto.ToString("o", CultureInfo.InvariantCulture),
         IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
         _ => value.ToString() ?? "",
+    };
+
+    /// <summary>
+    /// The parameters as JSON fields, typed: a list as an array, a number as a number, JSON as it is (a JSON-RPC engine's
+    /// params fields). <see cref="AdditionalParameters"/> are strings.
+    /// </summary>
+    public JsonObject ToJson()
+    {
+        var fields = new JsonObject();
+        foreach (var name in _order) fields[name] = ToNode(_values[name].Value);
+        foreach (var (name, value) in AdditionalParameters) fields[name] = value;
+        return fields;
+    }
+
+    private static JsonNode? ToNode(object? value) => value switch
+    {
+        null => null,
+        JsonNode node => node.DeepClone(),
+        string s => JsonValue.Create(s),
+        bool b => JsonValue.Create(b),
+        int i => JsonValue.Create(i),
+        long l => JsonValue.Create(l),
+        decimal d => JsonValue.Create(d),
+        double d => JsonValue.Create(d),
+        IEnumerable list => new JsonArray([.. list.Cast<object?>().Select(ToNode)]),
+        _ => JsonValue.Create(Format(value)),
     };
 
     public override string ToString() => Apply("");

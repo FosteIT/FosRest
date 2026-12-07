@@ -43,6 +43,11 @@ public enum AuthScheme
     /// one it signs in again before the token expires.
     /// </summary>
     OAuth2Password,
+    /// <summary>
+    /// A JSON-RPC engine's own sign-in (<see cref="JsonRpcConfig.LoginUrl"/>, FortiManager's <c>/sys/login/user</c>): a username
+    /// and password <c>exec</c>'d for a session, which then goes in every envelope rather than a header. Disconnecting logs out.
+    /// </summary>
+    JsonRpcLogin,
 }
 
 /// <summary>How a 404 response is treated.</summary>
@@ -125,6 +130,12 @@ public sealed record EngineConfig
     public IReadOnlyList<string> TotalCountPath { get; init; } = [];
     /// <summary>Path to a count telling an empty list apart from a single resource.</summary>
     public IReadOnlyList<string> EmptyCountPath { get; init; } = [];
+
+    /// <summary>
+    /// Set for a JSON-RPC API (FortiManager): requests are sent as envelopes to one endpoint and answers unwrapped - see
+    /// <see cref="JsonRpcConfig"/>. Paging, items and result paths then apply to the answer's data.
+    /// </summary>
+    public JsonRpcConfig? JsonRpc { get; init; }
 
     // --- Errors.
 

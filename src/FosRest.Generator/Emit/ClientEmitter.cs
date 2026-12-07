@@ -42,8 +42,10 @@ internal static class ClientEmitter
         w.Close().Close().Line();
 
         w.Line("internal EngineConfig EngineConfigFor(string engine) => Context.Engines.Get(engine);").Line();
-        w.Line("internal FosRestRequest Request(string engine, HttpMethod method, string resource, string? apiVersion, object? body = null, string? offsetParameter = null, string? contentType = null) =>");
-        w.Line("    new() { Engine = engine, Method = method, Resource = resource, ApiVersion = apiVersion, Body = body, OffsetParameter = offsetParameter, ContentType = contentType ?? \"application/json\" };");
+        w.Line("internal FosRestRequest Request(string engine, HttpMethod method, string resource, string? apiVersion, object? body = null, string? offsetParameter = null, string? contentType = null,");
+        w.Line("    FosRestQuery? query = null, string? rpcMethod = null) =>");
+        w.Line("    new() { Engine = engine, Method = method, Resource = resource, ApiVersion = apiVersion, Body = body, OffsetParameter = offsetParameter, ContentType = contentType ?? \"application/json\",");
+        w.Line("        Query = query, RpcMethod = rpcMethod };");
 
         foreach (var r in m.Resources)
         {
@@ -90,7 +92,8 @@ internal static class ClientEmitter
             foreach (var paragraph in paragraphs) w.Line($"/// <para>{Naming.XmlDoc(paragraph)}</para>");
             w.Line("/// </remarks>");
         }
-        var args = string.Concat(o.PathParams.Select(p => $"string {Naming.CamelIdentifier(p)}, "));
+        var optional = c.OptionalPrefix;
+        var args = string.Concat(o.PathParams.Select(p => $"string{(p == optional?.Param ? "?" : "")} {Naming.CamelIdentifier(p)}, "));
         var bodyType = op.Body switch
         {
             OperationBodies.Properties => o.BodyClass,
@@ -113,9 +116,9 @@ internal static class ClientEmitter
         }
         w.Doc(doc); Remarks();
         w.Open($"public Task<JsonNode?> {method}({parameters})");
-        foreach (var p in o.PathParams) w.Line($"ArgumentException.ThrowIfNullOrEmpty({Naming.CamelIdentifier(p)});");
+        foreach (var p in o.PathParams.Where(p => p != optional?.Param)) w.Line($"ArgumentException.ThrowIfNullOrEmpty({Naming.CamelIdentifier(p)});");
         if (bodyType is not null && op.BodyRequired) w.Line("ArgumentNullException.ThrowIfNull(body);");
-        var path = CodeWriter.PathExpression(op.PathTemplate, Naming.CamelIdentifier);
+        var path = PathOf(op.PathTemplate, optional);
         w.Line($"var resource = {(o.QueryClass is null ? path : $"FosRestQuery.Apply(query, {path})")};");
         var body = op.Body switch
         {
@@ -124,7 +127,8 @@ internal static class ClientEmitter
             _ => "body",
         };
         var contentType = op.ContentType is { } ct ? $", contentType: {Naming.Literal(ct)}" : "";
-        w.Line($"var request = _client.Request({Naming.Literal(c.Engine)}, HttpMethod.{o.HttpMethod}, resource, apiVersion, {body}{contentType});");
+        var carried = (o.QueryClass is null ? "" : ", query: query") + (op.RpcMethod is { } rpc ? $", rpcMethod: {Naming.Literal(rpc)}" : "");
+        w.Line($"var request = _client.Request({Naming.Literal(c.Engine)}, HttpMethod.{o.HttpMethod}, resource, apiVersion, {body}{contentType}{carried});");
         w.Line("return _client.Context.Client.SendAsync(request, _client.Host, cancellationToken);");
         w.Close();
         w.Close();
@@ -148,12 +152,16 @@ internal static class ClientEmitter
         w.Line($"private readonly {m.ClientClass} _client;").Line();
         w.Line($"internal {r.OperationsClass}({m.ClientClass} client) => _client = client;");
 
-        string Args(IEnumerable<string> pathParams) => string.Concat(pathParams.Select(p => $"string {Naming.CamelIdentifier(p)}, "));
-        string Path(string template) => CodeWriter.PathExpression(template, Naming.CamelIdentifier);
+        // A parameter an optional prefix makes optional may be null: the path is then the one without it.
+        var optional = c.OptionalPrefix;
+        string Args(IEnumerable<string> pathParams) => string.Concat(pathParams.Select(p => $"string{(p == optional?.Param ? "?" : "")} {Naming.CamelIdentifier(p)}, "));
+        string Path(string template) => PathOf(template, optional);
         void Checks(IEnumerable<string> pathParams)
         {
-            foreach (var p in pathParams) w.Line($"ArgumentException.ThrowIfNullOrEmpty({Naming.CamelIdentifier(p)});");
+            foreach (var p in pathParams.Where(p => p != optional?.Param)) w.Line($"ArgumentException.ThrowIfNullOrEmpty({Naming.CamelIdentifier(p)});");
         }
+        // A JSON-RPC engine sends the query as params fields, typed: the request carries it.
+        string QueryOf(string? queryClass) => r.SpecQuery && queryClass is not null ? ", query: query" : "";
         // The spec's own words for an operation, cleaned up as in the cmdlet help.
         static void SpecRemarks(CodeWriter w, ResourceConfig c, string key)
         {
@@ -186,7 +194,7 @@ internal static class ClientEmitter
             Checks(r.ListParams);
             w.Line($"var resource = {ApplyQuery(r, r.ListQueryClass, Path(r.ListPath))};");
             var offset = c.OffsetParameter is { } o ? $", offsetParameter: {Naming.Literal(o)}" : "";
-            w.Line($"return _client.Context.Client.StreamAsync(_client.Request(Engine, HttpMethod.Get, resource, apiVersion{offset}), _client.Host, cancellationToken);");
+            w.Line($"return _client.Context.Client.StreamAsync(_client.Request(Engine, HttpMethod.Get, resource, apiVersion{offset}{QueryOf(r.ListQueryClass)}), _client.Host, cancellationToken);");
             w.Close();
 
             if (!r.IsListOnly)
@@ -197,7 +205,7 @@ internal static class ClientEmitter
                 w.Open($"public Task<JsonNode?> {getMethod}({getParameters})");
                 Checks(r.ItemParams);
                 w.Line($"var resource = {ApplyQuery(r, r.GetQueryClass, Path(r.ItemPath!))};");
-                w.Line("return _client.Context.Client.SendAsync(_client.Request(Engine, HttpMethod.Get, resource, apiVersion), _client.Host, cancellationToken);");
+                w.Line($"return _client.Context.Client.SendAsync(_client.Request(Engine, HttpMethod.Get, resource, apiVersion{QueryOf(r.GetQueryClass)}), _client.Host, cancellationToken);");
                 w.Close();
             }
         }
@@ -277,28 +285,53 @@ internal static class ClientEmitter
     /// An engine definition as a C# object initializer with only its non-default settings - no JSON parsing at run
     /// time, so a trimmed or AOT-compiled app keeps working.
     /// </summary>
-    internal static string EngineInitializer(FosRest.Engine.EngineConfig engine)
+    internal static string EngineInitializer(FosRest.Engine.EngineConfig engine) =>
+        Initializer(engine, new FosRest.Engine.EngineConfig { Name = "", BaseUrl = "" }, ["Name", "BaseUrl"]);
+
+    private static string Initializer<T>(T value, T defaults, string[] always) where T : notnull
     {
-        var defaults = new FosRest.Engine.EngineConfig { Name = "", BaseUrl = "" };
         var parts = new List<string>();
-        foreach (var p in typeof(FosRest.Engine.EngineConfig).GetProperties().Where(p => p.CanWrite && p.GetIndexParameters().Length == 0).OrderBy(p => p.MetadataToken))
+        foreach (var p in typeof(T).GetProperties().Where(p => p.CanWrite && p.GetIndexParameters().Length == 0).OrderBy(p => p.MetadataToken))
         {
-            var value = p.GetValue(engine);
-            var standard = p.GetValue(defaults);
-            var literal = value switch
+            var (current, standard) = (p.GetValue(value), p.GetValue(defaults));
+            var same = (current, standard) switch
             {
-                null => null,
-                string s => Naming.Literal(s),
-                bool b => b ? "true" : "false",
-                int i => i.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                Enum en => $"global::{en.GetType().FullName}.{en}",
-                IEnumerable<string> list => "[" + string.Join(", ", list.Select(Naming.Literal)) + "]",
-                _ => throw new NotSupportedException($"EngineConfig.{p.Name} of type {p.PropertyType.Name} can't be emitted."),
+                (IEnumerable<string> a, IEnumerable<string> b) => a.SequenceEqual(b),
+                (IEnumerable<long> a, IEnumerable<long> b) => a.SequenceEqual(b),
+                (IReadOnlyDictionary<string, string> a, IReadOnlyDictionary<string, string> b) => a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var v) && v == kv.Value),
+                (System.Text.Json.Nodes.JsonNode a, System.Text.Json.Nodes.JsonNode b) => System.Text.Json.Nodes.JsonNode.DeepEquals(a, b),
+                _ => Equals(current, standard),
             };
-            var same = value is IEnumerable<string> a && standard is IEnumerable<string> b2 ? a.SequenceEqual(b2) : Equals(value, standard);
-            if (literal is not null && (p.Name is "Name" or "BaseUrl" || !same)) parts.Add($"{p.Name} = {literal}");
+            if (current is null || (same && !always.Contains(p.Name))) continue;
+            parts.Add($"{p.Name} = {Literal(current, p.Name)}");
         }
-        return "new global::FosRest.Engine.EngineConfig { " + string.Join(", ", parts) + " }";
+        return $"new global::{typeof(T).FullName} {{ " + string.Join(", ", parts) + " }";
+    }
+
+    private static string Literal(object value, string name) => value switch
+    {
+        string s => Naming.Literal(s),
+        bool b => b ? "true" : "false",
+        int i => i.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        long l => l.ToString(System.Globalization.CultureInfo.InvariantCulture) + "L",
+        Enum en => $"global::{en.GetType().FullName}.{en}",
+        IEnumerable<string> list => "[" + string.Join(", ", list.Select(Naming.Literal)) + "]",
+        IEnumerable<long> list => "[" + string.Join(", ", list.Select(l => l.ToString(System.Globalization.CultureInfo.InvariantCulture) + "L")) + "]",
+        IReadOnlyDictionary<string, string> map => "new global::System.Collections.Generic.Dictionary<string, string>(global::System.StringComparer.OrdinalIgnoreCase) { "
+            + string.Join(", ", map.Select(kv => $"[{Naming.Literal(kv.Key)}] = {Naming.Literal(kv.Value)}")) + " }",
+        // JsonNode.Parse reads JSON without reflection: still fine trimmed or AOT-compiled.
+        System.Text.Json.Nodes.JsonObject json => $"(global::System.Text.Json.Nodes.JsonObject)global::System.Text.Json.Nodes.JsonNode.Parse({Naming.Literal(json.ToJsonString())})!",
+        FosRest.Engine.JsonRpcConfig rpc => Initializer(rpc, new FosRest.Engine.JsonRpcConfig(), []),
+        _ => throw new NotSupportedException($"{name} of type {value.GetType().Name} can't be emitted."),
+    };
+
+    /// <summary>A path as a C# expression; with an optional prefix, the path without it when its parameter is null or empty.</summary>
+    private static string PathOf(string template, Model.OptionalPrefixConfig? optional)
+    {
+        var full = CodeWriter.PathExpression(template, Naming.CamelIdentifier);
+        return optional?.PathWithout(template) is { } without
+            ? $"(string.IsNullOrEmpty({Naming.CamelIdentifier(optional.Param)}) ? {CodeWriter.PathExpression(without, Naming.CamelIdentifier)} : {full})"
+            : full;
     }
 
     /// <summary>The query argument of a list or get method: the generated query class, OData's, or none.</summary>
@@ -325,6 +358,7 @@ internal static class ClientEmitter
                 PropertyTypes.Long => $"GetValue<long?>({name})",
                 PropertyTypes.Decimal => $"GetValue<decimal?>({name})",
                 PropertyTypes.Array => $"GetValue<IReadOnlyList<string>>({name})",
+                PropertyTypes.Json => $"GetValue<JsonNode>({name})",
                 _ => $"GetValue<string>({name})",
             };
             var explode = q.Config.Type == PropertyTypes.Array && q.Config.Explode ? ", explode: true" : "";

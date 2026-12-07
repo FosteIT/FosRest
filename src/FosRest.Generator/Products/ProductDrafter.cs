@@ -299,31 +299,42 @@ public static partial class ProductDrafter
         var spec = source.Spec ?? throw new InvalidDataException($"Source of kind {source.Kind} needs a spec.");
         if (!SpecSource.IsUrl(spec)) spec = Path.GetFullPath(spec, options.ProductDirectory);
 
-        // A folder of specs (api-docs/specs/*): each file is its own spec, its name (up to the first '_') its {Service},
-        // so a noun two APIs share can be qualified per API.
+        // A folder of specs (api-docs/specs/*, or api-docs/specs/**/*.json for its subfolders too): each file is its own spec,
+        // its name (up to the first '_') its {Service}, so a noun two APIs share can be qualified per API.
         if (!SpecSource.IsUrl(spec) && (spec.Contains('*') || spec.Contains('?')))
         {
             if (source.Kind != SourceKind.SwaggerTopLevel) throw new InvalidDataException("Only SwaggerTopLevel sources take a folder of specs.");
             var folder = Path.GetDirectoryName(spec)!;
-            var files = Directory.Exists(folder) ? Directory.GetFiles(folder, Path.GetFileName(spec)).Order(StringComparer.Ordinal).ToList() : [];
+            var depth = SearchOption.TopDirectoryOnly;
+            if (Path.GetFileName(folder) == "**") (folder, depth) = (Path.GetDirectoryName(folder)!, SearchOption.AllDirectories);
+            var files = Directory.Exists(folder)
+                ? Directory.GetFiles(folder, Path.GetFileName(spec), depth).OrderBy(f => Path.GetRelativePath(folder, f).Replace(Path.DirectorySeparatorChar, '/'), StringComparer.Ordinal).ToList()
+                : [];
             if (files.Count == 0) throw new InvalidDataException($"No spec files match '{source.Spec}'.");
-            var all = new List<Candidate>();
+            var loaded = new List<(string File, JsonObject Document)>();
             foreach (var file in files)
             {
-                var rawService = source.Service ?? Path.GetFileNameWithoutExtension(file).Split('_')[0];
                 try
                 {
-                    all.AddRange(FromSwagger(SpecLoader.Load(file), file, source, engine, rawService, Naming.PascalCase(rawService), source.ApiVersion, result, specs));
+                    loaded.Add((file, LoadSpec(file, source, fold: false)));
                 }
                 catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException or InvalidDataException or YamlDotNet.Core.YamlException)
                 {
                     result.DiscoveryFailures.Add(new DraftFailure("", "", file, ex.Message));
                 }
             }
+            // A path and its twin may be in different files (FortiManager's /dvmdb/global/workspace/lock and its ADOM's).
+            if (source.OptionalPathPrefixes.Count > 0) JsonRpcSpec.Fold([.. loaded.Select(l => l.Document)], source.OptionalPathPrefixes);
+            var all = new List<Candidate>();
+            foreach (var (file, doc) in loaded)
+            {
+                var rawService = source.Service ?? Path.GetFileNameWithoutExtension(file).Split('_')[0];
+                all.AddRange(FromSwagger(doc, file, source, engine, rawService, Naming.PascalCase(rawService), source.ApiVersion, result, specs));
+            }
             return all;
         }
         var path = await SpecSource.ResolveAsync(spec, cacheDir, source.CacheFile, options.Update, options.Log.Info, ct);
-        var document = SpecLoader.Load(path);
+        var document = LoadSpec(path, source);
 
         if (source.Kind == SourceKind.SwaggerTopLevel)
             return FromSwagger(document, path, source, engine, source.Service ?? product.Name, Naming.PascalCase(source.Service ?? product.Name), source.ApiVersion, result, specs);
@@ -341,6 +352,13 @@ public static partial class ProductDrafter
             }
         }
         return found;
+    }
+
+    /// <summary>A spec as the drafter reads it: a JSON-RPC one (FortiManager's) as the REST API it amounts to.</summary>
+    private static JsonObject LoadSpec(string path, SourceDefinition source, bool fold = true)
+    {
+        var document = SpecLoader.Load(path);
+        return JsonRpcSpec.IsJsonRpc(document) ? JsonRpcSpec.ToRest(document, fold ? source.OptionalPathPrefixes : null) : document;
     }
 
     private static List<Candidate> FromSwagger(JsonObject document, string label, SourceDefinition source, string engine, string rawService, string service, string? apiVersion,
@@ -369,21 +387,21 @@ public static partial class ProductDrafter
     private static Candidate Make(SourceDefinition source, JsonObject document, string label, string engine, string rawService, string service, string? tag,
         string? itemPath, string listPath, string? idParam, string? apiVersion)
     {
-        var english = source.Singular;
         var nested = source.NestedResources;
+        var named = NamedPath(listPath, [.. source.LocationPrefixes, .. source.OptionalPathPrefixes.SelectMany(p => new[] { p.Prefix, p.Without })]);
         // Nested paths are named by their literal segments: /incidents/id/{id}/actions is Incident + Action.
-        var names = nested ? PathShape.NameSegments(listPath) : null;
-        var resource = names is { Count: > 0 } ? names[^1] : listPath.TrimEnd('/').Split('/')[^1];
-        var singular = Naming.PascalCase(Singular(resource, english));
+        var names = nested ? PathShape.NameSegments(named) : null;
+        var resource = names is { Count: > 0 } ? names[^1] : named.TrimEnd('/').Split('/')[^1];
+        var singular = Naming.PascalCase(Singular(resource, source));
         string Expand(string template) => template
             .Replace("{Engine}", engine).Replace("{Service}", service).Replace("{Tag}", tag ?? "Misc")
-            .Replace("{Parent}", names is null ? ParentToken(listPath, singular, english) : Parents([.. PathShape.ParentNames(listPath), resource], singular, english))
-            .Replace("{Path}", names is null ? "" : Parents(names, singular, english))
+            .Replace("{Parent}", names is null ? ParentToken(named, singular, source) : Parents([.. PathShape.ParentNames(named), resource], singular, source))
+            .Replace("{Path}", names is null ? "" : Parents(names, singular, source))
             .Replace("{Singular}", singular).Replace("{Resource}", Naming.PascalCase(resource));
 
         var isFixed = source.Nouns.TryGetValue(listPath, out var fixedNoun) || (itemPath is not null && source.Nouns.TryGetValue(itemPath, out fixedNoun));
         var noun = isFixed ? fixedNoun!
-            : source.NounFromOperationId ? OperationIdNoun(document, engine, itemPath, listPath, english) ?? Expand(source.Noun) : Expand(source.Noun);
+            : source.NounFromOperationId ? OperationIdNoun(document, engine, itemPath, listPath, source) ?? Expand(source.Noun) : Expand(source.Noun);
         var pathNoun = nested && !isFixed && source.Noun.Contains("{Parent}", StringComparison.Ordinal) ? Expand(source.Noun.Replace("{Parent}", "{Path}")) : null;
         return new Candidate
         {
@@ -404,6 +422,25 @@ public static partial class ProductDrafter
     }
 
     /// <summary>
+    /// The part of a path that names its resource: after the first of <paramref name="prefixes"/> it starts with (a
+    /// <see cref="SourceDefinition.LocationPrefixes"/> or <see cref="SourceDefinition.OptionalPathPrefixes"/> one), which
+    /// says where the resource lives rather than what it is - FortiManager's <c>/pm/config/adom/{adom}/obj/firewall/address</c>
+    /// is named by <c>/firewall/address</c>.
+    /// </summary>
+    private static string NamedPath(string path, IEnumerable<string> prefixes)
+    {
+        var shape = PathShape.Of(path);
+        foreach (var prefix in prefixes)
+        {
+            var start = PathShape.Of(prefix);
+            if (!shape.StartsWith(start + "/", StringComparison.Ordinal)) continue;
+            var skip = start.Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
+            return "/" + string.Join('/', path.Split('/', StringSplitOptions.RemoveEmptyEntries).Skip(skip));
+        }
+        return path;
+    }
+
+    /// <summary>
     /// <c>{Parent}</c>: the collection's parent segment, singular and PascalCase (<c>/incidents/call_types</c> gives
     /// <c>Incident</c>), or nothing for a top-level collection or when the noun already starts with it
     /// (<c>/changes/changeStatuses</c>).
@@ -412,12 +449,13 @@ public static partial class ProductDrafter
     /// Every name segment before the last, singular and PascalCase - <c>{Path}</c> (all of them) and nested
     /// <c>{Parent}</c> (the one before) - leaving out a segment the noun already starts with.
     /// </summary>
-    private static string Singular(string name, SingularRule rule) =>
-        rule == SingularRule.None ? name : Naming.Singular(name, rule == SingularRule.English);
+    private static string Singular(string name, SourceDefinition source) =>
+        source.Singular == SingularRule.None || source.NotPlural.Contains(name, StringComparer.OrdinalIgnoreCase) ? name
+            : Naming.Singular(name, source.Singular == SingularRule.English);
 
-    private static string Parents(IReadOnlyList<string> names, string singular, SingularRule english)
+    private static string Parents(IReadOnlyList<string> names, string singular, SourceDefinition source)
     {
-        var parents = names.Take(names.Count - 1).Select(n => Naming.PascalCase(Singular(n, english))).ToList();
+        var parents = names.Take(names.Count - 1).Select(n => Naming.PascalCase(Singular(n, source))).ToList();
         // A whole word only: ChangeStatus under changes drops Change, Operatorgroup under operators keeps Operator.
         if (parents.Count > 0 && singular.StartsWith(parents[^1], StringComparison.OrdinalIgnoreCase)
             && (singular.Length == parents[^1].Length || char.IsUpper(singular[parents[^1].Length])))
@@ -425,13 +463,13 @@ public static partial class ProductDrafter
         return string.Concat(parents);
     }
 
-    private static string ParentToken(string listPath, string singular, SingularRule english)
+    private static string ParentToken(string listPath, string singular, SourceDefinition source)
     {
         // Placeholders, version segments (/reporting/1.0.0/roles) and punctuation (/dataset/-/groups) aren't names.
         var segments = listPath.Split('/', StringSplitOptions.RemoveEmptyEntries)
             .Where(s => !s.StartsWith('{') && !System.Text.RegularExpressions.Regex.IsMatch(s, @"^v?\d+([._-]\d+)*$") && s.Any(char.IsLetterOrDigit)).ToList();
         if (segments.Count < 2) return "";
-        var parent = Naming.PascalCase(Singular(segments[^2], english));
+        var parent = Naming.PascalCase(Singular(segments[^2], source));
         return singular.StartsWith(parent, StringComparison.OrdinalIgnoreCase) ? "" : parent;
     }
 
@@ -450,7 +488,7 @@ public static partial class ProductDrafter
     /// A noun from the spec's own operationIds, unique by construction: the item path's get/put/delete operationId
     /// without its verb, or the list path's get/post operationId singularized.
     /// </summary>
-    private static string? OperationIdNoun(JsonObject document, string engine, string? itemPath, string listPath, SingularRule english)
+    private static string? OperationIdNoun(JsonObject document, string engine, string? itemPath, string listPath, SourceDefinition source)
     {
         var paths = document.Obj("paths");
         static string Strip(string id, string verbs) => System.Text.RegularExpressions.Regex.Replace(id, $"^({verbs})", "", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
@@ -463,7 +501,7 @@ public static partial class ProductDrafter
         }
         foreach (var verb in new[] { "get", "post" })
         {
-            if (paths.Prop(listPath).Prop(verb).Str("operationId") is { Length: > 0 } id) return engine + Singular(Strip(id, "get|create"), english);
+            if (paths.Prop(listPath).Prop(verb).Str("operationId") is { Length: > 0 } id) return engine + Singular(Strip(id, "get|create"), source);
         }
         return null;
     }

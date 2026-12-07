@@ -6,6 +6,8 @@ using FosRest.CompareModules;
 
 // FosRest.CompareModules --old-engine <FosRest.Engine.psd1> --old-modules <dir> --new-modules <dir> --engines Graph[,Azure]
 //                        [--report out.md] [--details out.tsv]
+// A JSON-RPC engine (FortiManager): --jsonrpc true. The old modules sign in with a session key of their own, the new ones
+// with their engine's JSON-RPC sign-in, and commands are paired by the requests they send (see JsonRpcCompare).
 var opts = Options.Parse(args);
 var oldEngine = Path.GetFullPath(opts.Required("old-engine"));
 var oldModulesDir = Path.GetFullPath(opts.Required("old-modules"));
@@ -20,6 +22,30 @@ var moduleNames = oldManifests.Concat(newManifests).Select(p => Path.GetFileName
 
 await using var recorder = await Recorder.StartAsync();
 string Quote(string s) => "'" + s.Replace("'", "''") + "'";
+
+var jsonRpc = string.Equals(opts.Get("jsonrpc"), "true", StringComparison.OrdinalIgnoreCase);
+if (jsonRpc)
+{
+    // The old engine knew nothing of JSON-RPC: its cmdlets put the session key in the envelope themselves.
+    var rpcOld = new StringBuilder($"Import-Module {Quote(oldEngine)}\n");
+    foreach (var e in engines)
+        rpcOld.AppendLine($"Register-FosRestEngine -Name {e} -BaseUrl {Quote(recorder.BaseUrl)} -ApiVersionMode None -AuthScheme ApiKey -SuppressAuthHeader; Connect-FosRestSession -Engine {e} -AuthScheme ApiKey -ApiKey 'test-key'");
+    foreach (var m in oldManifests) rpcOld.AppendLine($"Import-Module {Quote(m)}");
+    var rpcNew = new StringBuilder($"Import-Module {Quote(Path.Combine(newModulesDir, "FosRest.Engine", "FosRest.Engine.psd1"))}\n");
+    foreach (var m in newManifests) rpcNew.AppendLine($"Import-Module {Quote(m)}");
+    foreach (var e in engines)
+    {
+        rpcNew.AppendLine($"$c = (Get-FosRestEngineConfig -Engine {e}).ToJson() | ConvertFrom-Json; $c.baseUrl = {Quote(recorder.BaseUrl)}");
+        rpcNew.AppendLine("Register-FosRestEngine -Config ([FosRest.Engine.EngineConfig]::FromJson(($c | ConvertTo-Json -Depth 5)))");
+        rpcNew.AppendLine($"Connect-FosRestSession -Engine {e} -AuthScheme JsonRpcLogin -Credential ([pscredential]::new('test', (ConvertTo-SecureString 'not-a-password' -AsPlainText -Force)))");
+    }
+    recorder.JsonRpc = true;
+    recorder.Response = (200, null);
+    using var rpcOldSide = new Side("old", rpcOld.ToString());
+    using var rpcNewSide = new Side("new", rpcNew.ToString());
+    return JsonRpcCompare.Run(recorder, rpcOldSide, rpcNewSide, rpcOldSide.Commands(moduleNames), rpcNewSide.Commands(moduleNames),
+        opts.Get("title"), opts.Get("report"), opts.Get("details"));
+}
 
 // The old engine's registry hands back its hashtable itself, so changing BaseUrl on it re-points the engine.
 var oldSetup = new StringBuilder($"Import-Module {Quote(oldEngine)}\n");

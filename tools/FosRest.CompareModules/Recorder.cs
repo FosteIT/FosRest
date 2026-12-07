@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using System.Text.Json.Nodes;
 
 namespace FosRest.CompareModules;
 
@@ -24,6 +25,40 @@ public sealed class Recorder : IAsyncDisposable
 
     /// <summary>The status and JSON body every request gets until changed.</summary>
     public (int Status, string? Body) Response { get; set; } = (200, "{}");
+
+    /// <summary>
+    /// Requests are JSON-RPC envelopes (FortiManager): with no <see cref="Response"/> body, each is answered from its own
+    /// method and url - a sign-in with a session, a get with <see cref="ListAnswer"/>'s list or an object, a delete with
+    /// nothing, anything else with what it made - or, with <see cref="RpcError"/>, an error status.
+    /// </summary>
+    public bool JsonRpc { get; set; }
+    public bool ListAnswer { get; set; }
+    public bool RpcError { get; set; }
+
+    private string RpcAnswer(string body)
+    {
+        JsonNode? envelope = null;
+        try { envelope = JsonNode.Parse(body); } catch (System.Text.Json.JsonException) { }
+        var method = envelope?["method"]?.GetValue<string>();
+        var url = envelope?["params"]?[0]?["url"]?.GetValue<string>();
+        var result = new JsonObject { ["url"] = url };
+        var reply = new JsonObject { ["id"] = envelope?["id"]?.DeepClone() ?? 1 };
+        if (method == "exec" && url == "/sys/login/user")
+        {
+            result["status"] = new JsonObject { ["code"] = 0, ["message"] = "OK" };
+            reply["session"] = "test-key";
+        }
+        else if (RpcError) result["status"] = new JsonObject { ["code"] = -3, ["message"] = "Object does not exist" };
+        else
+        {
+            result["status"] = new JsonObject { ["code"] = 0, ["message"] = "OK" };
+            if (method == "get")
+                result["data"] = ListAnswer ? JsonNode.Parse("""[{"name":"a","n":1},{"name":"b","n":2}]""") : JsonNode.Parse("""{"name":"single"}""");
+            else if (method != "delete") result["data"] = JsonNode.Parse("""{"name":"created"}""");
+        }
+        reply["result"] = new JsonArray(result);
+        return reply.ToJsonString();
+    }
 
     public static async Task<Recorder> StartAsync()
     {
@@ -44,6 +79,7 @@ public sealed class Recorder : IAsyncDisposable
                     context.Request.ContentType, body));
             }
             var (status, json) = recorder.Response;
+            if (recorder.JsonRpc && json is null) json = recorder.RpcAnswer(body);
             context.Response.StatusCode = status;
             if (json is not null)
             {

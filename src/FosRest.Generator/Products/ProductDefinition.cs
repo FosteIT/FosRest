@@ -137,6 +137,8 @@ public sealed class SourceDefinition
     public List<string>? Verbs { get; init; }
     /// <summary><c>English</c> (default): <c>branches</c> → <c>Branch</c>, <c>statuses</c> → <c>Status</c>. <c>Naive</c>: the PowerShell generator's rule, for its nouns.</summary>
     public SingularRule Singular { get; init; } = SingularRule.English;
+    /// <summary>Names that look plural but aren't, kept as they are: Fortinet's <c>ips</c> and <c>qos</c>.</summary>
+    public List<string> NotPlural { get; init; } = [];
     /// <summary>Which candidate a module keeps when several spec files produce the same noun.</summary>
     public DuplicateNounRule DuplicateNouns { get; init; } = DuplicateNounRule.LatestApiVersion;
 
@@ -153,6 +155,18 @@ public sealed class SourceDefinition
     public Dictionary<string, string> Nouns { get; init; } = new(StringComparer.Ordinal);
     /// <summary>Body properties (JSON names) mandatory on New.</summary>
     public List<string> RequiredForNew { get; init; } = [];
+    /// <summary>
+    /// For a JSON-RPC spec (<see cref="Specs.JsonRpcSpec"/>): paths under <see cref="Specs.OptionalPathPrefix.Without"/> folded
+    /// into their twins under <see cref="Specs.OptionalPathPrefix.Prefix"/>, whose placeholder becomes optional -
+    /// FortiManager's ADOM objects and the global database's in one cmdlet, <c>-Adom</c> naming the ADOM.
+    /// </summary>
+    public List<Specs.OptionalPathPrefix> OptionalPathPrefixes { get; init; } = [];
+    /// <summary>
+    /// Path prefixes that say where a resource lives rather than what it is, left out of its noun (as an
+    /// <see cref="OptionalPathPrefixes"/> prefix is): FortiManager's <c>/cli/global</c>, so <c>/cli/global/system/dns</c> is
+    /// SystemDns. Placeholder names don't matter.
+    /// </summary>
+    public List<string> LocationPrefixes { get; init; } = [];
 }
 
 public enum SingularRule

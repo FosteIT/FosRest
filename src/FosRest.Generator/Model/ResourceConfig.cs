@@ -66,6 +66,12 @@ public sealed class ResourceConfig
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public OperationConfig? Operation { get; set; }
+    /// <summary>
+    /// The paths start with a part whose placeholder may be left out, the request then going to another path: FortiManager's
+    /// <c>/pm/config/adom/{Adom}/obj/...</c> without -Adom is <c>/pm/config/global/obj/...</c>. Its parameter is then optional.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public OptionalPrefixConfig? OptionalPrefix { get; set; }
 
     [JsonIgnore]
     public bool IsListOnly => string.IsNullOrEmpty(IdParam) || string.IsNullOrEmpty(ResourcePathTemplate);
@@ -98,6 +104,23 @@ public sealed class ResourceConfig
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         File.WriteAllText(path, JsonSerializer.Serialize(configs.ToList(), JsonOptions));
     }
+}
+
+/// <summary>See <see cref="ResourceConfig.OptionalPrefix"/>.</summary>
+public sealed class OptionalPrefixConfig
+{
+    /// <summary>The path parameter that may be left out, e.g. <c>Adom</c>.</summary>
+    public required string Param { get; set; }
+    /// <summary>The paths' leading part with it, e.g. <c>/pm/config/adom/{Adom}</c>.</summary>
+    public required string Prefix { get; set; }
+    /// <summary>The leading part without it, e.g. <c>/pm/config/global</c>.</summary>
+    public required string Without { get; set; }
+
+    /// <summary>A path without the parameter: <see cref="Without"/> in place of <see cref="Prefix"/>. Null for a path not starting with the prefix.</summary>
+    public string? PathWithout(string template) =>
+        template.StartsWith(Prefix, StringComparison.Ordinal) && (template.Length == Prefix.Length || template[Prefix.Length] == '/')
+            ? Without + template[Prefix.Length..]
+            : null;
 }
 
 /// <summary>A request body property and the cmdlet parameter it becomes.</summary>
@@ -138,6 +161,9 @@ public sealed class OperationConfig
     public List<QueryParameterConfig> QueryParameters { get; set; } = [];
     /// <summary>A <see cref="OperationBodies.Multipart"/> body's fields: files and plain values.</summary>
     public List<FormFieldConfig> FormFields { get; set; } = [];
+    /// <summary>For a JSON-RPC engine: the method sent, when it isn't the one <see cref="Method"/> stands for (FortiManager's exec, clone, move).</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? RpcMethod { get; set; }
 }
 
 /// <summary>A multipart form field and the cmdlet parameter it becomes: a file's path, or a value.</summary>
@@ -176,7 +202,7 @@ public sealed class QueryParameterConfig
     public required string Name { get; set; }
     /// <summary>The cmdlet parameter, e.g. <c>PageSize</c>.</summary>
     public required string Param { get; set; }
-    /// <summary>string, bool, int, long, decimal or array (of strings).</summary>
+    /// <summary>string, bool, int, long, decimal, array (of strings) or json (an object or array of any shape).</summary>
     public string Type { get; set; } = PropertyTypes.String;
     /// <summary>For an array: one parameter per item, rather than a comma-joined value.</summary>
     public bool Explode { get; set; }
@@ -201,4 +227,6 @@ public static class PropertyTypes
     public const string Decimal = "decimal";
     public const string Hashtable = "hashtable";
     public const string Array = "array";
+    /// <summary>A query parameter whose value is any JSON: sent compact on a URL, as itself in a JSON-RPC envelope.</summary>
+    public const string Json = "json";
 }

@@ -10,9 +10,9 @@ public abstract class CredentialCmdletBase : AsyncPSCmdlet
 {
     /// <summary><para type="description">The API key (auth scheme ApiKey).</para></summary>
     [Parameter] public string? ApiKey { get; set; }
-    /// <summary><para type="description">Basic auth or OAuth2Password username. Prefer -Credential.</para></summary>
+    /// <summary><para type="description">Basic, OAuth2Password or JsonRpcLogin username. Prefer -Credential.</para></summary>
     [Parameter] public string? Username { get; set; }
-    /// <summary><para type="description">Basic auth or OAuth2Password password. Prefer -Credential.</para></summary>
+    /// <summary><para type="description">Basic, OAuth2Password or JsonRpcLogin password. Prefer -Credential.</para></summary>
     [Parameter] public string? Password { get; set; }
     /// <summary><para type="description">Basic auth or OAuth2Password username and password.</para></summary>
     [Parameter] [Credential] public PSCredential? Credential { get; set; }

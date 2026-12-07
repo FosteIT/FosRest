@@ -80,6 +80,39 @@ public class EmitTests
     }
 
     [Fact]
+    public void An_optional_path_prefix_goes_to_the_path_it_stands_for_when_its_parameter_is_left_out()
+    {
+        // FortiManager: -Adom names the ADOM; without it, the global database.
+        var optional = new OptionalPrefixConfig { Param = "Adom", Prefix = "/pm/config/adom/{Adom}", Without = "/pm/config/global" };
+        var address = new ResourceConfig
+        {
+            Module = "Fos.FortiManager", Engine = "FortiManager", Noun = "FortiManagerFirewallAddress", Prefix = "Fos",
+            ListPathTemplate = "/pm/config/adom/{Adom}/obj/firewall/address", ResourcePathTemplate = "/pm/config/adom/{Adom}/obj/firewall/address/{Address}",
+            IdParam = "Address", Verbs = ["Get", "Remove"], OptionalPrefix = optional, QueryStyle = QueryStyles.Spec,
+            ListQueryParameters = [new() { Name = "fields", Param = "Fields", Type = PropertyTypes.Json }],
+        };
+        var copy = new ResourceConfig
+        {
+            Module = "Fos.FortiManager", Engine = "FortiManager", Noun = "FortiManagerFirewallAddress", Prefix = "Fos", OptionalPrefix = optional,
+            Operation = new OperationConfig { Verb = "Copy", Method = "POST", PathTemplate = "/pm/config/adom/{Adom}/obj/firewall/address/{Address}", RpcMethod = "clone" },
+        };
+        var m = ModuleModel.Create(Product, "Fos.FortiManager", [address, copy]);
+
+        var client = ClientEmitter.Resource(m, m.Resources[0]);
+        Assert.Contains("ListAsync(string? adom, ", client);
+        Assert.Contains("""(string.IsNullOrEmpty(adom) ? $"/pm/config/global/obj/firewall/address" : $"/pm/config/adom/{Uri.EscapeDataString(adom)}/obj/firewall/address")""", client);
+        var cmdlets = string.Concat(CmdletEmitter.Resource(m, m.Resources[0]));
+        Assert.Contains("public string? Adom { get; set; }", cmdlets);
+        Assert.Contains("/pm/config/global", cmdlets);
+        // A JSON query parameter takes any object and sends it as JSON.
+        Assert.Contains("public object? Fields { get; set; }", cmdlets);
+
+        var operation = m.Operations.Single();
+        Assert.Contains("rpcMethod: \"clone\"", ClientEmitter.Operation(m, operation));
+        Assert.Contains("""(string.IsNullOrEmpty(this.Adom) ? $"/pm/config/global/obj/firewall/address/{Uri.EscapeDataString(this.Address)}" : """, CmdletEmitter.Operation(m, operation));
+    }
+
+    [Fact]
     public void Duplicate_nouns_keep_the_last()
     {
         var first = Config();

@@ -33,6 +33,9 @@ public sealed class Side : IDisposable
 
     public string Label { get; }
 
+    /// <summary>Commands <see cref="Commands"/> left out because PowerShell can't read their parameters, and why.</summary>
+    public List<(string Command, string Reason)> Unusable { get; } = [];
+
     public List<CommandShape> Commands(IEnumerable<string> modules)
     {
         using var ps = PowerShell.Create(_runspace);
@@ -44,7 +47,11 @@ public sealed class Side : IDisposable
             var info = (CommandInfo)o.BaseObject;
             var sets = new Dictionary<string, IReadOnlyList<ParameterInfo>>(StringComparer.OrdinalIgnoreCase);
             var defaultSet = "";
-            foreach (var set in info.ParameterSets)
+            IEnumerable<CommandParameterSetInfo> parameterSets;
+            // A command PowerShell can't bind at all (a function declaring -Debug itself) can't be called either.
+            try { parameterSets = info.ParameterSets; }
+            catch (MetadataException ex) { Unusable.Add((info.ModuleName + "\\" + info.Name, ex.Message)); continue; }
+            foreach (var set in parameterSets)
             {
                 if (set.IsDefault) defaultSet = set.Name;
                 sets[set.Name] = set.Parameters.Where(p => !common.Contains(p.Name)).Select(p => new ParameterInfo(

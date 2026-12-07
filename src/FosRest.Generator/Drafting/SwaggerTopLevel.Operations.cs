@@ -52,6 +52,9 @@ public static partial class SwaggerTopLevel
         var basePath = BasePath(document, r.ServerVariableParams, r.Server);
         if (r.ServerPathOnly) basePath = PathOnly(basePath);
         var path = r.Path;
+        // A JSON-RPC method of its own (clone, move) rode on a path of its own, /{url}/clone; the request goes to the URL.
+        var rpcMethod = op.Str(JsonRpcSpec.RpcMethodExtension);
+        if (op.Str(JsonRpcSpec.RpcSuffixExtension) is { Length: > 0 } suffix && path.EndsWith(suffix, StringComparison.Ordinal)) path = path[..^suffix.Length];
         var trailing = r.SubjectParam ?? (TrailingParamRegex().Match(path) is { Success: true } t ? t.Groups[1].Value : null);
         if (r.Nested) path = Rename(path, PathShape.ParameterNames(path, trailing));
         foreach (var token in Naming.PathParams(path))
@@ -61,7 +64,7 @@ public static partial class SwaggerTopLevel
         }
         var pathParams = Naming.PathParams(path);
 
-        var operation = new OperationConfig { Verb = r.Verb, Method = method.ToUpperInvariant(), PathTemplate = basePath + path };
+        var operation = new OperationConfig { Verb = r.Verb, Method = method.ToUpperInvariant(), PathTemplate = basePath + path, RpcMethod = rpcMethod };
         var properties = new List<PropertyConfig>();
         if (!Body(document, op, operation, properties, label, log)) return null;
         properties = properties.Where(p => !pathParams.Contains(p.Param, StringComparer.OrdinalIgnoreCase)).ToList();
@@ -73,7 +76,7 @@ public static partial class SwaggerTopLevel
         var config = new ResourceConfig
         {
             Module = r.Module, Engine = r.Engine, Area = r.Area, Noun = r.Noun, ApiVersion = r.ApiVersion, Prefix = r.Prefix,
-            QueryStyle = r.QueryStyle, Properties = properties, Operation = operation,
+            QueryStyle = r.QueryStyle, Properties = properties, Operation = operation, OptionalPrefix = OptionalPrefix(op, basePath + path, basePath),
             DocsUrl = op.Obj("externalDocs").Str("url") is { Length: > 0 } url ? url : null,
         };
         if (SpecText(op) is { } text) config.Docs = new Dictionary<string, string> { ["Operation"] = text };

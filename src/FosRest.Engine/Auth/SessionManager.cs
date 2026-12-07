@@ -106,6 +106,17 @@ public sealed class SessionManager
                 Apply(session, token);
                 break;
 
+            case AuthScheme.JsonRpcLogin:
+                var rpc = config.JsonRpc ?? throw new ArgumentException($"Auth scheme 'JsonRpcLogin' needs a JSON-RPC engine; '{config.Name}' isn't one.");
+                if (string.IsNullOrEmpty(options.Username) || options.Password is null)
+                    throw new ArgumentException("A username and password are required for auth scheme 'JsonRpcLogin'.");
+                var login = new System.Text.Json.Nodes.JsonObject { [rpc.LoginUserField] = options.Username, [rpc.LoginPasswordField] = options.Password };
+                var answer = await JsonRpc.PostAsync(http, Endpoint(config, session), rpc, "exec", rpc.LoginUrl, login, null, $"Signing in to engine '{config.Name}'", ct).ConfigureAwait(false);
+                session.AccessToken = JsonRpc.Session(rpc, answer)
+                    ?? throw new FosRestAuthException($"Signing in to engine '{config.Name}' returned no session.");
+                session.SessionInBody = true;
+                break;
+
             case AuthScheme.Custom:
                 var pluginName = options.AuthPluginName ?? config.AuthPluginName
                     ?? throw new ArgumentException($"An auth plugin name is required for auth scheme 'Custom' (or register engine '{config.Name}' with a default one).");
@@ -121,9 +132,43 @@ public sealed class SessionManager
                 throw new ArgumentOutOfRangeException(nameof(options), scheme, "Unknown auth scheme.");
         }
 
+        if (config.JsonRpc?.TokenExchangePath is not null && session.TokenUrl is not null) await ExchangeForSessionAsync(http, config, session, ct).ConfigureAwait(false);
+
         _sessions[config.Name] = session;
         return session.ToInfo();
     }
+
+    /// <summary>A JSON-RPC engine's endpoint, under the session's base URL or the engine's.</summary>
+    private static string Endpoint(EngineConfig config, Session session) =>
+        (session.BaseUrl ?? config.BaseUrl).TrimEnd('/') + "/" + config.JsonRpc!.Endpoint.TrimStart('/');
+
+    /// <summary>
+    /// An OAuth2 access token traded for a JSON-RPC session at <see cref="JsonRpcConfig.TokenExchangePath"/> (FortiManager
+    /// Cloud, after a FortiCloud IAM sign-in): <c>{ "access_token": ... }</c> in, <c>{ "session": ... }</c> out.
+    /// </summary>
+    private static async Task ExchangeForSessionAsync(HttpClient http, EngineConfig config, Session session, CancellationToken ct)
+    {
+        var rpc = config.JsonRpc!;
+        var url = (session.BaseUrl ?? config.BaseUrl).TrimEnd('/') + "/" + rpc.TokenExchangePath!.TrimStart('/');
+        var body = new System.Text.Json.Nodes.JsonObject { ["access_token"] = session.AccessToken };
+        using var content = new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using var response = await http.PostAsync(url, content, ct).ConfigureAwait(false);
+        var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
+        System.Text.Json.Nodes.JsonNode? answer = null;
+        try { answer = System.Text.Json.Nodes.JsonNode.Parse(text); } catch (System.Text.Json.JsonException) { }
+        var sessionId = JsonRpc.Session(rpc, answer);
+        if (!response.IsSuccessStatusCode || sessionId is null)
+        {
+            var (_, code, message) = JsonRpc.Read(rpc, answer);
+            throw new FosRestAuthException($"Exchanging the access token for a session of engine '{config.Name}' failed: " +
+                (message ?? (text.Length > 500 ? text[..500] : text)) + (code is null ? "" : $" (code {code})"));
+        }
+        session.AccessToken = sessionId;
+        session.SessionInBody = true;
+    }
+
+    /// <summary>Whether the engine's session goes in a JSON-RPC envelope rather than a header: a JSON-RPC sign-in's.</summary>
+    public bool SendsSessionInBody(string engine) => _sessions.TryGetValue(engine, out var s) && s.SessionInBody;
 
     /// <summary>Stores a credential obtained some other way, e.g. by a hand-written login cmdlet.</summary>
     public SessionInfo SetSession(string engine, string accessToken, DateTimeOffset? expiresOn = null, string? baseUrl = null)
@@ -139,6 +184,19 @@ public sealed class SessionManager
     {
         host ??= _context.Host;
         if (!_sessions.TryRemove(engine, out var session)) return;
+        if (session.AuthScheme == AuthScheme.JsonRpcLogin && _context.Engines.TryGet(session.Engine, out var config) && config.JsonRpc?.LogoutUrl is { } logoutUrl)
+        {
+            try
+            {
+                var http = _context.GetHttpClient(session.SkipCertificateCheck || config.SkipCertificateCheck);
+                await JsonRpc.PostAsync(http, Endpoint(config, session), config.JsonRpc, "exec", logoutUrl, null, session.AccessToken, $"Logging out of engine '{engine}'", ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                host.WriteWarning($"Logging out of engine '{engine}' failed: {ex.Message}");
+            }
+            return;
+        }
         if (session.AuthScheme != AuthScheme.Custom || session.AuthPluginName is null) return;
         try
         {
@@ -272,6 +330,8 @@ public sealed class SessionManager
         try
         {
             Apply(session, await Exchange(http, session, ct).ConfigureAwait(false));
+            if (session.SessionInBody && _context.Engines.TryGet(session.Engine, out var config) && config.JsonRpc?.TokenExchangePath is not null)
+                await ExchangeForSessionAsync(http, config, session, ct).ConfigureAwait(false);
         }
         catch (FosRestAuthException ex)
         {
@@ -342,6 +402,8 @@ public sealed class SessionManager
         public string? ClientSecret { get; set; }
         public string? Scope { get; set; }
         public bool TokenRequestJson { get; set; }
+        /// <summary>A JSON-RPC session: it goes in the envelope, not a header.</summary>
+        public bool SessionInBody { get; set; }
         /// <summary>The password grant's, kept to sign in again when no refresh token came back.</summary>
         public string? Username { get; set; }
         public string? Password { get; set; }

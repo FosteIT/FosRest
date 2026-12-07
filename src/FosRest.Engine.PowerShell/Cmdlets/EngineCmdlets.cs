@@ -86,6 +86,8 @@ public sealed class RegisterFosRestEngineCommand : PSCmdlet
     [Parameter(ParameterSetName = ByParameters)] public string? TokenUrl { get; set; }
     /// <inheritdoc cref="EngineConfig.TokenRequestJson"/>
     [Parameter(ParameterSetName = ByParameters)] public SwitchParameter TokenRequestJson { get; set; }
+    /// <summary><para type="description">A JSON-RPC API (FortiManager's envelope, endpoint /jsonrpc): requests are sent as envelopes and answers unwrapped. For other field names, use -Config.</para></summary>
+    [Parameter(ParameterSetName = ByParameters)] public SwitchParameter JsonRpc { get; set; }
     /// <inheritdoc cref="EngineConfig.DefaultScope"/>
     [Parameter(ParameterSetName = ByParameters)] public string? DefaultScope { get; set; }
     /// <inheritdoc cref="EngineConfig.AuthPluginName"/>
@@ -131,6 +133,7 @@ public sealed class RegisterFosRestEngineCommand : PSCmdlet
             AuthScheme = AuthScheme,
             TokenUrl = TokenUrl,
             TokenRequestJson = TokenRequestJson,
+            JsonRpc = JsonRpc ? new JsonRpcConfig() : null,
             DefaultScope = DefaultScope,
             AuthPluginName = AuthPluginName,
             SuppressAuthHeader = SuppressAuthHeader,

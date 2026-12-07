@@ -171,8 +171,14 @@ internal static partial class CmdletEmitter
         w.Line($"public {o.CommandClass}() => base.APIVersion = {Naming.Literal(string.IsNullOrEmpty(c.ApiVersion) ? null : c.ApiVersion)};");
         foreach (var name in o.PathParams)
         {
+            if (c.OptionalPrefix is { } optional && optional.Param == name)
+            {
+                OptionalPathParameter(w, optional, op.PathTemplate, null);
+                continue;
+            }
             w.Line().Doc($"<para type=\"description\">{Naming.XmlDoc($"The {{{name}}} in {op.PathTemplate}.")}</para>");
             w.Line("[Parameter(Mandatory = true)]");
+            Alias(w, name);
             w.Line($"public string {Naming.Identifier(name)} {{ get; set; }} = null!;");
         }
         QueryParameters(w, o.Query, null);
@@ -208,6 +214,9 @@ internal static partial class CmdletEmitter
         w.Line().Open("protected override global::System.Threading.Tasks.Task ProcessRecordAsync()");
         // -WhatIf: What if: Performing the operation "PUT" on target "TOPdesk /tas/api/incidents/id/x1/archive".
         var target = CodeWriter.PathExpression(op.PathTemplate, p => "this." + Naming.Identifier(p));
+        // Without the optional prefix's parameter, the path the request goes to instead (FortiManager's global database).
+        if (c.OptionalPrefix is { } prefix && prefix.PathWithout(op.PathTemplate) is { } without)
+            target = $"(string.IsNullOrEmpty(this.{Naming.Identifier(prefix.Param)}) ? {CodeWriter.PathExpression(without, p => "this." + Naming.Identifier(p))} : {target})";
         w.Line($"if (!base.ShouldProcess({Naming.Literal(c.Engine + " ")} + {target}, {Naming.Literal(op.Method)})) return global::System.Threading.Tasks.Task.CompletedTask;");
         var bodyArg = "";
         switch (op.Body)
@@ -411,10 +420,34 @@ internal static partial class CmdletEmitter
         foreach (var name in names)
         {
             var isId = name == r.Config.IdParam;
+            if (r.Config.OptionalPrefix is { } optional && optional.Param == name)
+            {
+                OptionalPathParameter(w, optional, r.ItemPath ?? r.ListPath, parameterSet);
+                continue;
+            }
             w.Line().Doc($"<para type=\"description\">{Naming.XmlDoc(isId ? $"The identifier of the {SingleWords(r.Config)}: the {{{name}}} in {r.ItemPath}." : $"The {{{name}}} in {r.ItemPath ?? r.ListPath}.")}</para>");
             w.Line(parameterSet is null ? "[Parameter(Mandatory = true)]" : $"[Parameter(Mandatory = true, ParameterSetName = {parameterSet})]");
+            Alias(w, name);
             w.Line($"public string {Naming.Identifier(name)} {{ get; set; }} = null!;");
         }
+    }
+
+    /// <summary>
+    /// A path parameter whose name isn't an identifier (FortiManager's <c>{802-1X}</c>, -_8021X) answers to it too: the
+    /// name the spec gives, splatted from a hashtable.
+    /// </summary>
+    private static void Alias(CodeWriter w, string name)
+    {
+        if (Naming.Identifier(name) != name) w.Line($"[Alias({Naming.Literal(name)})]");
+    }
+
+    /// <summary>A path parameter an optional prefix lets be left out: the request then goes to the path without it.</summary>
+    private static void OptionalPathParameter(CodeWriter w, OptionalPrefixConfig optional, string path, string? parameterSet)
+    {
+        var without = optional.PathWithout(path) ?? optional.Without;
+        w.Line().Doc($"<para type=\"description\">{Naming.XmlDoc($"The {{{optional.Param}}} in {path}. Left out: {without}.")}</para>");
+        w.Line(parameterSet is null ? "[Parameter]" : $"[Parameter(ParameterSetName = {parameterSet})]");
+        w.Line($"public string? {Naming.Identifier(optional.Param)} {{ get; set; }}");
     }
 
     /// <summary>Connect, Disconnect and Invoke-Request per engine, and the import hook registering custom engines.</summary>
@@ -443,6 +476,8 @@ internal static partial class CmdletEmitter
             var signIn = config?.AuthScheme switch
             {
                 FosRest.Engine.AuthScheme.Basic => ($"{connect}{baseUrl} -Credential (Get-Credential)", "Signs in with a user name and password (or an application password)."),
+                FosRest.Engine.AuthScheme.JsonRpcLogin => ($"{connect}{baseUrl} -Credential (Get-Credential)", "Signs in with a user name and password; Disconnect-" + $"{m.Prefix}{engine} logs out."),
+                FosRest.Engine.AuthScheme.OAuth2Password => ($"{connect}{baseUrl} -Credential (Get-Credential) -ClientId <client id>", "Signs in with an API user's name and password."),
                 FosRest.Engine.AuthScheme.ApiKey => ($"{connect}{baseUrl} -ApiKey $env:API_KEY", "Signs in with an API key."),
                 FosRest.Engine.AuthScheme.OAuth2ClientCredentials => ($"{connect}{baseUrl} -TenantId <tenant> -ClientId <app id> -ClientSecret (Read-Host -AsSecureString)", "Signs in as an app registration."),
                 FosRest.Engine.AuthScheme.OAuth2RefreshToken or FosRest.Engine.AuthScheme.OAuth2DeviceCode => ($"{connect}{baseUrl} -TenantId <tenant> -ClientId <app id>", "Signs in interactively with a device code."),

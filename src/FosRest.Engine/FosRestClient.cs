@@ -32,6 +32,16 @@ public sealed class FosRestRequest
     /// with no next link, the next page is requested with this parameter raised by the items received so far.
     /// </summary>
     public string? OffsetParameter { get; init; }
+    /// <summary>
+    /// For a JSON-RPC engine: the method sent, when it isn't the one <see cref="Method"/> stands for - FortiManager's
+    /// <c>exec</c>, <c>clone</c>, <c>move</c>.
+    /// </summary>
+    public string? RpcMethod { get; init; }
+    /// <summary>
+    /// The query <see cref="Resource"/> was built with, typed. A JSON-RPC engine sends its parameters as JSON params fields
+    /// (an array as an array, a number as a number) rather than reading them back off the URL.
+    /// </summary>
+    public FosRestQuery? Query { get; init; }
 }
 
 /// <summary>
@@ -193,7 +203,12 @@ public sealed class FosRestClient
         };
     }
 
-    private sealed record Call(FosRestRequest Request, EngineConfig Config, string Uri, string? Token, byte[]? Body, string? BodyContentType, IFosRestHost Host, HttpClient Http);
+    /// <param name="Send">The HTTP method sent: the request's, or POST for a JSON-RPC envelope.</param>
+    /// <param name="Rpc">A JSON-RPC call: its method and URL; the answer is unwrapped.</param>
+    private sealed record Call(FosRestRequest Request, EngineConfig Config, string Uri, string? Token, byte[]? Body, string? BodyContentType, IFosRestHost Host, HttpClient Http,
+        HttpMethod Send, RpcCall? Rpc = null);
+
+    private sealed record RpcCall(JsonRpcConfig Config, string Method, string Url);
 
     private sealed record Response(JsonNode? Body, string? NextLinkHeader, bool NotFound, HttpStatusCode Status = HttpStatusCode.OK);
 
@@ -216,11 +231,25 @@ public sealed class FosRestClient
         if (config.BaseUrl.Contains('{') && !IsAbsolute(request.Resource))
             throw new FosRestException(
                 $"Engine '{config.Name}' has no host of its own ('{config.BaseUrl}'): connect with a base URL, e.g. https://yourcompany.example.com.");
+        var (body, contentType) = request.Method == HttpMethod.Get ? (null, null) : await ReadBodyAsync(request.Body, ct).ConfigureAwait(false);
+        var http = _context.GetHttpClient(config.SkipCertificateCheck);
+
+        if (config.JsonRpc is { } rpc && !IsAbsolute(request.Resource))
+        {
+            // One endpoint for everything: the path is the URL, the body the data. A signed-in session goes in the
+            // envelope; an API key in the header as usual.
+            var method = JsonRpc.Method(rpc, request);
+            var url = JsonRpc.Url(request.Resource);
+            var inBody = request.AccessToken is null && _context.Sessions.SendsSessionInBody(config.Name);
+            var envelope = JsonRpc.Envelope(rpc, method, url, JsonRpc.Fields(request), body, inBody ? token : null);
+            var endpoint = BuildRequestUri(config with { ApiVersionMode = ApiVersionMode.None }, rpc.Endpoint, null);
+            host.WriteVerbose($"[{config.Name}] {method} {url}");
+            return new Call(request, config, endpoint, inBody ? null : token, envelope, "application/json", host, http, HttpMethod.Post, new RpcCall(rpc, method, url));
+        }
+
         var uri = BuildRequestUri(config, request.Resource, apiVersion);
         host.WriteVerbose($"[{config.Name}] {request.Method.Method} {uri}");
-
-        var (body, contentType) = request.Method == HttpMethod.Get ? (null, null) : await ReadBodyAsync(request.Body, ct).ConfigureAwait(false);
-        return new Call(request, config, uri, token, body, contentType, host, _context.GetHttpClient(config.SkipCertificateCheck));
+        return new Call(request, config, uri, token, body, contentType, host, http, request.Method);
     }
 
     private async Task<Response> SendOnceAsync(Call call, string uri, CancellationToken ct)
@@ -256,17 +285,12 @@ public sealed class FosRestClient
                     var linkHeader = config.NextLinkHeaderName is { } name && httpResponse.Headers.TryGetValues(name, out var values)
                         ? string.Join(", ", values)
                         : null;
-                    return new Response(Parse(text), linkHeader, NotFound: false, status);
+                    return call.Rpc is { } rpc
+                        ? RpcResponse(call, rpc, uri, Parse(text), text, status)
+                        : new Response(Parse(text), linkHeader, NotFound: false, status);
                 }
 
-                if (status == HttpStatusCode.NotFound && config.NotFoundBehavior != NotFoundBehavior.Default)
-                {
-                    if (config.NotFoundBehavior == NotFoundBehavior.EmptyResultWithWarning)
-                        call.Host.WriteWarning($"{config.Name} API returned 404 (NotFound) for '{request.Resource}'. {config.NotFoundMessage}");
-                    else
-                        call.Host.WriteVerbose($"{config.Name} API returned 404 (NotFound) for '{uri}'. Returning an empty result.");
-                    return new Response(null, null, NotFound: true);
-                }
+                if (status == HttpStatusCode.NotFound && config.NotFoundBehavior != NotFoundBehavior.Default) return NotFound(call, uri, "404 (NotFound)");
 
                 if (status is HttpStatusCode.TooManyRequests or HttpStatusCode.GatewayTimeout && attempt < options.MaxRetries)
                 {
@@ -290,6 +314,30 @@ public sealed class FosRestClient
         }
     }
 
+    /// <summary>A tolerated "doesn't exist": an empty result, with a warning if the engine asks for one.</summary>
+    private static Response NotFound(Call call, string uri, string what)
+    {
+        var config = call.Config;
+        if (config.NotFoundBehavior == NotFoundBehavior.EmptyResultWithWarning)
+            call.Host.WriteWarning($"{config.Name} API returned {what} for '{call.Request.Resource}'. {config.NotFoundMessage}");
+        else
+            call.Host.WriteVerbose($"{config.Name} API returned {what} for '{uri}'. Returning an empty result.");
+        return new Response(null, null, NotFound: true);
+    }
+
+    /// <summary>A JSON-RPC answer: its data, or the error its status code says.</summary>
+    private static Response RpcResponse(Call call, RpcCall rpc, string uri, JsonNode? body, string text, HttpStatusCode status)
+    {
+        var (result, code, message) = JsonRpc.Read(rpc.Config, body);
+        if (code is { } c && c != rpc.Config.SuccessCode)
+        {
+            if (rpc.Config.NotFoundCodes.Contains(c) && call.Config.NotFoundBehavior != NotFoundBehavior.Default)
+                return NotFound(call, uri, $"code {c} ({message})");
+            throw new FosRestJsonRpcException(call.Config.Name, call.Request.Method, uri, status, rpc.Method, rpc.Url, c, message, text);
+        }
+        return new Response(JsonPaths.Get(result, rpc.Config.DataPath), null, NotFound: false, status);
+    }
+
     private static HttpRequestMessage BuildMessage(Call call, string uri)
     {
         var (request, config, token) = (call.Request, call.Config, call.Token);
@@ -298,7 +346,7 @@ public sealed class FosRestClient
         var sendUri = token is not null && config.AuthLocation == AuthLocation.Query
             ? UriTools.AppendQuery(uri, config.AuthQueryParamName, token)
             : uri;
-        var message = new HttpRequestMessage(request.Method, sendUri);
+        var message = new HttpRequestMessage(call.Send, sendUri);
 
         if (token is not null && config.AuthLocation == AuthLocation.Header && !config.SuppressAuthHeader)
             message.Headers.TryAddWithoutValidation(config.AuthHeaderName, string.Format(System.Globalization.CultureInfo.InvariantCulture, config.AuthHeaderValueTemplate, token));

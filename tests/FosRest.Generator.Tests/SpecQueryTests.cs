@@ -136,6 +136,8 @@ public class SpecQueryTests
     [InlineData("dns", "dns")]
     [InlineData("secondary_dns", "secondary_dns")]
     [InlineData("edns", "edns")]
+    [InlineData("sys", "sys")]
+    [InlineData("keys", "key")]
     [InlineData("ReverseDns", "ReverseDns")]
     public void English_singulars(string plural, string expected) => Assert.Equal(expected, Naming.Singular(plural, english: true));
 

@@ -399,6 +399,7 @@ public sealed record QueryModel(QueryParameterConfig Config, string CSharpName)
         PropertyTypes.Long => "long?",
         PropertyTypes.Decimal => "decimal?",
         PropertyTypes.Array => "IReadOnlyList<string>?",
+        PropertyTypes.Json => "JsonNode?",
         _ => "string?",
     };
 
@@ -410,11 +411,17 @@ public sealed record QueryModel(QueryParameterConfig Config, string CSharpName)
         PropertyTypes.Long => "long",
         PropertyTypes.Decimal => "decimal",
         PropertyTypes.Array => "string[]?",
+        PropertyTypes.Json => "object?",
         _ => "string?",
     };
 
     /// <summary>The cmdlet property's value as the query class takes it.</summary>
-    public string ValueFrom(string property) => Config.Type == PropertyTypes.Bool ? $"{property}.IsPresent" : property;
+    public string ValueFrom(string property) => Config.Type switch
+    {
+        PropertyTypes.Bool => $"{property}.IsPresent",
+        PropertyTypes.Json => $"base.ToJson({property})",
+        _ => property,
+    };
 }
 
 /// <summary>A body property and its C# and PowerShell types.</summary>

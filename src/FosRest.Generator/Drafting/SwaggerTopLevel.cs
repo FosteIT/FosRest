@@ -168,10 +168,12 @@ public static partial class SwaggerTopLevel
         {
             if (string.IsNullOrEmpty(r.ListPath)) throw new ArgumentException("Either an item path or a list path is required.");
             if (paths.Prop(r.ListPath) is null) throw new InvalidDataException($"Path '{r.ListPath}' not found.");
+            var listTemplate = basePath + (r.Nested ? Rename(r.ListPath, PathShape.ParameterNames(r.ListPath, TrailingParamRegex().Match(r.ListPath) is { Success: true } t ? t.Groups[1].Value : null)) : r.ListPath);
             return new ResourceConfig
             {
                 Module = r.Module, Engine = r.Engine, Area = r.Area, Noun = r.Noun,
-                ListPathTemplate = basePath + (r.Nested ? Rename(r.ListPath, PathShape.ParameterNames(r.ListPath, TrailingParamRegex().Match(r.ListPath) is { Success: true } t ? t.Groups[1].Value : null)) : r.ListPath), ApiVersion = r.ApiVersion, Verbs = ["Get"], Prefix = r.Prefix,
+                ListPathTemplate = listTemplate, ApiVersion = r.ApiVersion, Verbs = ["Get"], Prefix = r.Prefix,
+                OptionalPrefix = OptionalPrefix(paths.Prop(r.ListPath).Prop("get"), listTemplate, basePath),
                 QueryStyle = r.QueryStyle,
                 ListQueryParameters = spec ? QueryParameters(document, paths.Prop(r.ListPath).Prop("get"), [], hidden, r.Noun, log) : [],
                 OffsetParameter = DeclaredParameter(document, paths.Prop(r.ListPath).Prop("get"), r.OffsetParameters),
@@ -257,13 +259,25 @@ public static partial class SwaggerTopLevel
             var listPathParams = Naming.PathParams(listPath);
             var idProperty = allProperties.FirstOrDefault(p =>
                 string.Equals(p.Param, idParamName, StringComparison.OrdinalIgnoreCase) && !listPathParams.Contains(p.Param, StringComparer.OrdinalIgnoreCase));
+            // A JSON-RPC table names its key (FortiManager's mkey): an entry is created by it, not by whatever shares the
+            // placeholder's name (gtp/apn/{apn} is keyed by name; its apn is a value). A list or an object is never the key
+            // (FortiManager's certificate/crl/{crl} has a crl, the list of CRLs).
+            var key = listOps.Prop("post").Str(JsonRpcSpec.KeyExtension);
             if (idProperty is not null)
-                properties.Add(new PropertyConfig { JsonName = idProperty.JsonName, Param = idProperty.Param, Type = idProperty.Type, RequiredForNew = true, ExcludeFromSet = true });
+            {
+                var isKey = key is null ? idProperty.Type is not (PropertyTypes.Array or PropertyTypes.Hashtable or PropertyTypes.Json) : key == idProperty.JsonName;
+                properties.Add(new PropertyConfig { JsonName = idProperty.JsonName, Param = idProperty.Param, Type = idProperty.Type, RequiredForNew = isKey, ExcludeFromSet = true });
+            }
+            foreach (var p in properties.Where(p => key is not null && p.JsonName == key))
+                p.RequiredForNew = true;
         }
 
         return new ResourceConfig
         {
             Module = r.Module, Engine = r.Engine, Area = r.Area, Noun = r.Noun,
+            // Only when the list and the item (if any) both fold: either may exist under the prefix alone.
+            OptionalPrefix = OptionalPrefix(listOps.Prop("get") ?? listOps.Prop("post"), listPath, basePath) is { } optional
+                && (itemOps.Prop("get") is not { } itemGet || OptionalPrefix(itemGet, resourcePath, basePath)?.Prefix == optional.Prefix) ? optional : null,
             ResourcePathTemplate = resourcePath, ListPathTemplate = listPath, IdParam = idParamName, ApiVersion = r.ApiVersion,
             Verbs = verbs, CreateVerb = createVerb, UpdateVerb = updateVerb, Properties = properties, Prefix = r.Prefix,
             QueryStyle = r.QueryStyle,
@@ -271,6 +285,21 @@ public static partial class SwaggerTopLevel
             OffsetParameter = DeclaredParameter(document, listOps.Prop("get"), r.OffsetParameters),
             GetQueryParameters = spec ? QueryParameters(document, itemOps.Prop("get"), allPathParams, hidden, r.Noun, log) : [],
         };
+    }
+
+    /// <summary>
+    /// An operation's <see cref="JsonRpcSpec.OptionalPrefixExtension"/> as the drafted path spells it: the prefix's segments
+    /// of <paramref name="template"/>, placeholders renamed as there, and its one placeholder.
+    /// </summary>
+    internal static OptionalPrefixConfig? OptionalPrefix(JsonNode? operation, string template, string basePath)
+    {
+        if (operation.Obj(JsonRpcSpec.OptionalPrefixExtension) is not { } marked || marked.Str("prefix") is not { } prefix || marked.Str("without") is not { } without)
+            return null;
+        var count = prefix.Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
+        var segments = template[basePath.Length..].Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (segments.Length < count) return null;
+        var drafted = basePath + "/" + string.Join('/', segments.Take(count));
+        return Naming.PathParams(drafted) is [var param] ? new OptionalPrefixConfig { Param = param, Prefix = drafted, Without = basePath + without } : null;
     }
 
     /// <summary>
@@ -407,7 +436,7 @@ public static partial class SwaggerTopLevel
 
             var schema = p.Prop("schema") ?? p;
             if (schema.Str("$ref") is { } schemaRef && Json.ResolveRef(document, schemaRef) is { } resolved) schema = resolved;
-            var type = schema.SchemaType() switch
+            var type = p.Has(JsonRpcSpec.JsonParameterExtension) ? PropertyTypes.Json : schema.SchemaType() switch
             {
                 "boolean" => PropertyTypes.Bool,
                 "integer" => schema.Str("format") == "int64" ? PropertyTypes.Long : PropertyTypes.Int,

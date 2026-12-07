@@ -47,13 +47,18 @@ internal static partial class PathShape
         return owner < 0 ? names.TakeLast(1).Select(i => segments[i]).ToList() : names.Where(i => i >= owner).Select(i => segments[i]).ToList();
     }
 
-    /// <summary>A literal followed by a placeholder it names: <c>id/{id}</c>, <c>number/{number}</c>, <c>templateId/{templateId}</c>.</summary>
+    /// <summary>
+    /// A literal followed by a placeholder, naming the key rather than a collection: <c>id/{id}</c>, <c>number/{number}</c>,
+    /// <c>templateId/{templateId}</c>, Cloudflare's <c>/top/ases/os/{os}</c>. A collection named after its own entries with
+    /// more below them (FortiManager's <c>pkg/{pkg}/firewall/policy</c>, <c>sdn-connector/{sdn-connector}/nic</c>) is a name.
+    /// </summary>
     private static bool IsKeySegment(string[] segments, int i)
     {
         if (i + 1 >= segments.Length || !IsPlaceholder(segments[i + 1]) || IsPlaceholder(segments[i])) return false;
         var placeholder = segments[i + 1][1..^1];
-        return string.Equals(segments[i], placeholder, StringComparison.OrdinalIgnoreCase)
-            || KeyWords.Contains(segments[i], StringComparer.OrdinalIgnoreCase);
+        if (KeyWords.Contains(segments[i], StringComparer.OrdinalIgnoreCase)) return true;
+        if (!string.Equals(segments[i], placeholder, StringComparison.OrdinalIgnoreCase)) return false;
+        return i + 2 >= segments.Length || KeyWords.Any(k => segments[i].EndsWith(k, StringComparison.OrdinalIgnoreCase));
     }
 
     /// <summary>

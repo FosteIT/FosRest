@@ -15,7 +15,14 @@ public class FosRestApiException : FosRestException
     public FosRestApiException(
         string engine, HttpMethod method, string requestUri, HttpStatusCode? statusCode,
         string? errorCode, string? errorMessage, string? responseBody, Exception? inner = null)
-        : base(BuildMessage(engine, requestUri, statusCode, errorCode, errorMessage, inner), inner)
+        : this(BuildMessage(engine, requestUri, statusCode, errorCode, errorMessage, inner), engine, method, requestUri, statusCode, errorCode, errorMessage, responseBody, inner)
+    {
+    }
+
+    protected FosRestApiException(
+        string message, string engine, HttpMethod method, string requestUri, HttpStatusCode? statusCode,
+        string? errorCode, string? errorMessage, string? responseBody, Exception? inner = null)
+        : base(message, inner)
     {
         Engine = engine;
         Method = method;
@@ -46,6 +53,28 @@ public class FosRestApiException : FosRestException
         return $"{engine} API request failed with status code '{(int)status} ({status})'."
             + (details.Length > 0 ? $" Error details: {details}" : string.Empty);
     }
+}
+
+/// <summary>
+/// A JSON-RPC call answered with an error status (HTTP 200 all the same): FortiManager's
+/// <c>{ "result": [ { "status": { "code": -3, "message": "Object does not exist" } } ] }</c>.
+/// <see cref="FosRestApiException.ErrorCode"/> is the status code.
+/// </summary>
+public class FosRestJsonRpcException : FosRestApiException
+{
+    public FosRestJsonRpcException(
+        string engine, HttpMethod method, string requestUri, HttpStatusCode? statusCode, string rpcMethod, string rpcUrl, long code, string? errorMessage, string? responseBody)
+        : base($"{engine} returned an error for {rpcMethod} {rpcUrl}: {errorMessage ?? "(no message)"} (code {code})",
+            engine, method, requestUri, statusCode, code.ToString(System.Globalization.CultureInfo.InvariantCulture), errorMessage, responseBody)
+    {
+        RpcMethod = rpcMethod;
+        RpcUrl = rpcUrl;
+    }
+
+    /// <summary>The JSON-RPC method sent, e.g. <c>get</c>.</summary>
+    public string RpcMethod { get; }
+    /// <summary>The JSON-RPC URL, e.g. <c>/pm/config/adom/root/obj/firewall/address/web</c>.</summary>
+    public string RpcUrl { get; }
 }
 
 /// <summary>Signing in or refreshing a token failed.</summary>

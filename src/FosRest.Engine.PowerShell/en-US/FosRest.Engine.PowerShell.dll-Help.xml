@@ -39,6 +39,7 @@
             <command:parameterValue required="false" variableLength="false">OAuth2DeviceCode</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">Custom</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">OAuth2Password</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">JsonRpcLogin</command:parameterValue>
           </command:parameterValueGroup>
           <dev:type>
             <maml:name>AuthScheme</maml:name>
@@ -115,7 +116,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Username</maml:name>
           <maml:description>
-            <maml:para>Basic auth or OAuth2Password username. Prefer -Credential.</maml:para>
+            <maml:para>Basic, OAuth2Password or JsonRpcLogin username. Prefer -Credential.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -125,7 +126,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Password</maml:name>
           <maml:description>
-            <maml:para>Basic auth or OAuth2Password password. Prefer -Credential.</maml:para>
+            <maml:para>Basic, OAuth2Password or JsonRpcLogin password. Prefer -Credential.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -298,7 +299,7 @@
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>Username</maml:name>
         <maml:description>
-          <maml:para>Basic auth or OAuth2Password username. Prefer -Credential.</maml:para>
+          <maml:para>Basic, OAuth2Password or JsonRpcLogin username. Prefer -Credential.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
@@ -308,7 +309,7 @@
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>Password</maml:name>
         <maml:description>
-          <maml:para>Basic auth or OAuth2Password password. Prefer -Credential.</maml:para>
+          <maml:para>Basic, OAuth2Password or JsonRpcLogin password. Prefer -Credential.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
@@ -493,7 +494,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Username</maml:name>
           <maml:description>
-            <maml:para>Basic auth or OAuth2Password username. Prefer -Credential.</maml:para>
+            <maml:para>Basic, OAuth2Password or JsonRpcLogin username. Prefer -Credential.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -503,7 +504,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Password</maml:name>
           <maml:description>
-            <maml:para>Basic auth or OAuth2Password password. Prefer -Credential.</maml:para>
+            <maml:para>Basic, OAuth2Password or JsonRpcLogin password. Prefer -Credential.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -621,7 +622,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Username</maml:name>
           <maml:description>
-            <maml:para>Basic auth or OAuth2Password username. Prefer -Credential.</maml:para>
+            <maml:para>Basic, OAuth2Password or JsonRpcLogin username. Prefer -Credential.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -631,7 +632,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>Password</maml:name>
           <maml:description>
-            <maml:para>Basic auth or OAuth2Password password. Prefer -Credential.</maml:para>
+            <maml:para>Basic, OAuth2Password or JsonRpcLogin password. Prefer -Credential.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -744,7 +745,7 @@
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>Username</maml:name>
         <maml:description>
-          <maml:para>Basic auth or OAuth2Password username. Prefer -Credential.</maml:para>
+          <maml:para>Basic, OAuth2Password or JsonRpcLogin username. Prefer -Credential.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
@@ -754,7 +755,7 @@
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>Password</maml:name>
         <maml:description>
-          <maml:para>Basic auth or OAuth2Password password. Prefer -Credential.</maml:para>
+          <maml:para>Basic, OAuth2Password or JsonRpcLogin password. Prefer -Credential.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
@@ -1073,6 +1074,16 @@
             <maml:name>String</maml:name>
           </dev:type>
         </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>RpcMethod</maml:name>
+          <maml:description>
+            <maml:para>For a JSON-RPC engine: the method to send rather than the one -Get, -Post, -Put, -Patch or -Delete stands for, e.g. exec.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
+          <dev:type>
+            <maml:name>String</maml:name>
+          </dev:type>
+        </command:parameter>
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="wi">
           <maml:name>WhatIf</maml:name>
           <maml:description>
@@ -1167,6 +1178,16 @@
           <maml:name>ContentType</maml:name>
           <maml:description>
             <maml:para>The request body's content type. Default application/json.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
+          <dev:type>
+            <maml:name>String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>RpcMethod</maml:name>
+          <maml:description>
+            <maml:para>For a JSON-RPC engine: the method to send rather than the one -Get, -Post, -Put, -Patch or -Delete stands for, e.g. exec.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -1273,6 +1294,16 @@
             <maml:name>String</maml:name>
           </dev:type>
         </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>RpcMethod</maml:name>
+          <maml:description>
+            <maml:para>For a JSON-RPC engine: the method to send rather than the one -Get, -Post, -Put, -Patch or -Delete stands for, e.g. exec.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
+          <dev:type>
+            <maml:name>String</maml:name>
+          </dev:type>
+        </command:parameter>
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="wi">
           <maml:name>WhatIf</maml:name>
           <maml:description>
@@ -1373,6 +1404,16 @@
             <maml:name>String</maml:name>
           </dev:type>
         </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>RpcMethod</maml:name>
+          <maml:description>
+            <maml:para>For a JSON-RPC engine: the method to send rather than the one -Get, -Post, -Put, -Patch or -Delete stands for, e.g. exec.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
+          <dev:type>
+            <maml:name>String</maml:name>
+          </dev:type>
+        </command:parameter>
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="wi">
           <maml:name>WhatIf</maml:name>
           <maml:description>
@@ -1467,6 +1508,16 @@
           <maml:name>ContentType</maml:name>
           <maml:description>
             <maml:para>The request body's content type. Default application/json.</maml:para>
+          </maml:description>
+          <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
+          <dev:type>
+            <maml:name>String</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>RpcMethod</maml:name>
+          <maml:description>
+            <maml:para>For a JSON-RPC engine: the method to send rather than the one -Get, -Post, -Put, -Patch or -Delete stands for, e.g. exec.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -1608,6 +1659,16 @@
         <maml:name>ContentType</maml:name>
         <maml:description>
           <maml:para>The request body's content type. Default application/json.</maml:para>
+        </maml:description>
+        <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
+        <dev:type>
+          <maml:name>String</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>RpcMethod</maml:name>
+        <maml:description>
+          <maml:para>For a JSON-RPC engine: the method to send rather than the one -Get, -Post, -Put, -Patch or -Delete stands for, e.g. exec.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
@@ -2258,6 +2319,7 @@
             <command:parameterValue required="false" variableLength="false">OAuth2DeviceCode</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">Custom</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">OAuth2Password</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">JsonRpcLogin</command:parameterValue>
           </command:parameterValueGroup>
           <dev:type>
             <maml:name>AuthScheme</maml:name>
@@ -2277,6 +2339,15 @@
           <maml:name>TokenRequestJson</maml:name>
           <maml:description>
             <maml:para>Token requests send their fields as a JSON object rather than a form (FortiCloud's IAM).</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>SwitchParameter</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>JsonRpc</maml:name>
+          <maml:description>
+            <maml:para>A JSON-RPC API (FortiManager's envelope, endpoint /jsonrpc): requests are sent as envelopes and answers unwrapped. For other field names, use -Config.</maml:para>
           </maml:description>
           <dev:type>
             <maml:name>SwitchParameter</maml:name>
@@ -2659,6 +2730,16 @@
         <maml:name>TokenRequestJson</maml:name>
         <maml:description>
           <maml:para>Token requests send their fields as a JSON object rather than a form (FortiCloud's IAM).</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
+        <dev:type>
+          <maml:name>SwitchParameter</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>JsonRpc</maml:name>
+        <maml:description>
+          <maml:para>A JSON-RPC API (FortiManager's envelope, endpoint /jsonrpc): requests are sent as envelopes and answers unwrapped. For other field names, use -Config.</maml:para>
         </maml:description>
         <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
         <dev:type>

@@ -48,6 +48,8 @@ public static partial class ProductDrafter
         ["commit"] = "Invoke", ["diagnose"] = "Invoke", ["unverify"] = "Invoke",
         // FortiCloud's asset management: everything a POST - /products/list, /products/decommission.
         ["list"] = "Search", ["decommission"] = "Invoke",
+        // FortiManager's JSON-RPC methods beyond get, add, set, update and delete (see JsonRpcSpec).
+        ["clone"] = "Copy", ["unset"] = "Reset",
     };
 
     /// <summary>What an operation says it does - its operationId's first word, else its summary's - as a verb.</summary>
@@ -185,7 +187,9 @@ public static partial class ProductDrafter
                 var isItem = PathShape.IsPlaceholder(segments[^1]);
                 // The item an action acts on keeps the resource's own parameter name: Invoke-FosTOPdeskIncidentArchive -Id, as Get-FosTOPdeskIncident -Id.
                 var subject = isItem ? segments[^1][1..^1] : null;
-                verb ??= Intent(op) ?? method switch { "delete" => "Remove", "post" => isItem ? "Set" : "New", _ => "Set" };
+                // A JSON-RPC exec is a command (/securityconsole/install/package), not a create.
+                verb ??= Intent(op) ?? (op.Str(JsonRpcSpec.RpcMethodExtension) == "exec" ? "Invoke" : null)
+                    ?? method switch { "delete" => "Remove", "post" => isItem ? "Set" : "New", _ => "Set" };
 
                 // Whose: the resource at this path or above it, else a noun drafted from the path's names as for resources.
                 // Up the path a placeholder (and its key segment, the id of id/{id}) at a time, to the collection's name.
@@ -197,7 +201,9 @@ public static partial class ProductDrafter
                     if (!PathShape.IsPlaceholder(collection[^1])) break;
                     var placeholder = collection[^1][1..^1];
                     collection.RemoveAt(collection.Count - 1);
-                    if (collection.Count > 0 && (KeyWords.Contains(collection[^1], StringComparer.OrdinalIgnoreCase) || collection[^1].Equals(placeholder, StringComparison.OrdinalIgnoreCase)))
+                    // A collection named after its entries (FortiManager's local-in-policy/{local-in-policy}) stays.
+                    if (collection.Count > 0 && (KeyWords.Contains(collection[^1], StringComparer.OrdinalIgnoreCase)
+                        || (collection[^1].Equals(placeholder, StringComparison.OrdinalIgnoreCase) && KeyWords.Any(k => placeholder.EndsWith(k, StringComparison.OrdinalIgnoreCase)))))
                         collection.RemoveAt(collection.Count - 1);
                 }
                 if (collection.Count == 0 || PathShape.NameSegments("/" + string.Join("/", collection)).Count == 0)
