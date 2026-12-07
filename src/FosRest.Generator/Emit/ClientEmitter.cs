@@ -322,6 +322,7 @@ internal static class ClientEmitter
         // JsonNode.Parse reads JSON without reflection: still fine trimmed or AOT-compiled.
         System.Text.Json.Nodes.JsonObject json => $"(global::System.Text.Json.Nodes.JsonObject)global::System.Text.Json.Nodes.JsonNode.Parse({Naming.Literal(json.ToJsonString())})!",
         FosRest.Engine.JsonRpcConfig rpc => Initializer(rpc, new FosRest.Engine.JsonRpcConfig(), []),
+        FosRest.Engine.AppRegistrationConfig app => Initializer(app, new FosRest.Engine.AppRegistrationConfig { DisplayName = "", ResourceAppId = "" }, ["DisplayName", "ResourceAppId"]),
         _ => throw new NotSupportedException($"{name} of type {value.GetType().Name} can't be emitted."),
     };
 

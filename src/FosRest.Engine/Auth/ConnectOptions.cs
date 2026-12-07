@@ -49,6 +49,9 @@ public sealed class ConnectOptions
     public string? AuthPluginName { get; set; }
     /// <summary>For <see cref="Engine.AuthScheme.Custom"/>: passed untouched to the plugin's login.</summary>
     public object? PluginParameters { get; set; }
+
+    /// <summary>A shallow copy, to change without touching the caller's.</summary>
+    internal ConnectOptions MemberwiseCloneOptions() => (ConnectOptions)MemberwiseClone();
 }
 
 /// <summary>A connected session as callers may see it - no secrets.</summary>

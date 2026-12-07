@@ -18,9 +18,9 @@ public abstract class CredentialCmdletBase : AsyncPSCmdlet
     [Parameter] [Credential] public PSCredential? Credential { get; set; }
     /// <summary><para type="description">Overrides the engine's OAuth2 token endpoint. May contain {TenantId}.</para></summary>
     [Parameter] public string? TokenUrl { get; set; }
-    /// <summary><para type="description">Fills the {TenantId} in the token URL (Microsoft's identity platform).</para></summary>
+    /// <summary><para type="description">Fills the {TenantId} in the token URL (Microsoft's identity platform), and in the engine's base URL. Found from the sign-in when the engine registers its own app.</para></summary>
     [Parameter] public string? TenantId { get; set; }
-    /// <summary><para type="description">The OAuth2 client (application) ID.</para></summary>
+    /// <summary><para type="description">The OAuth2 client (application) ID. A device code connect to an engine with an app registration (Business Central) needs none: it finds or makes the app in your tenant, through Microsoft Graph the first time.</para></summary>
     [Parameter] public string? ClientId { get; set; }
     /// <summary><para type="description">Only for confidential app registrations.</para></summary>
     [Parameter] public SecureString? ClientSecret { get; set; }

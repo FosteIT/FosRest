@@ -109,6 +109,11 @@ Changes from the PowerShell engine:
   (`/v2.0`, `/microsoft/automation/v2.0`). An entity whose key has several properties gets a list only, for now.
 - Engines whose base URL depends on who signs in: `{TenantId}` and `{Environment}` in an engine's `baseUrl` are filled by
   `Connect-... -TenantId -Environment` (Business Central's `https://api.businesscentral.dynamics.com/v2.0/{TenantId}/{Environment}/api`).
+- Microsoft engines that register their own app (`appRegistration` in the engine): a device code connect without
+  `-ClientId` finds or makes the app in the tenant through Microsoft Graph (public client, the API's delegated scope,
+  tenant-wide consent), takes the tenant from the sign-in, and remembers the client ID per tenant in
+  `%LOCALAPPDATA%/FosRest/app-registrations.json`. A just-made app Entra doesn't know yet is waited for; a remembered
+  one since deleted is found or made again. Device code sign-ins also ask for `offline_access`, so they get a refresh token.
   An engine's `ifMatch` goes with every PATCH, PUT and DELETE that sends none of its own (Business Central's `*`).
 - `"nounFromOperationId": true` (Meraki) names writes with no resource of their own after their operationId, verb and all:
   `rebootDevice` → `Restart-FosMerakiDevice`, `checkinNetworkSmDevices` → `Invoke-FosMerakiNetworkSmDevicesCheckin`.

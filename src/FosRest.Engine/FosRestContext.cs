@@ -41,6 +41,14 @@ public sealed class FosRestContextOptions
     /// instead of waiting for someone to enter a code. Default true.
     /// </summary>
     public bool Interactive { get; init; } = true;
+
+    /// <summary>
+    /// The file remembering the client IDs of apps <see cref="EngineConfig.AppRegistration"/> found or made, per tenant, so
+    /// only the first connect in a tenant goes through Microsoft Graph. Default
+    /// <c>%LOCALAPPDATA%/FosRest/app-registrations.json</c>; null: remember nothing.
+    /// </summary>
+    public string? AppRegistrationCache { get; init; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FosRest", "app-registrations.json");
 }
 
 /// <summary>

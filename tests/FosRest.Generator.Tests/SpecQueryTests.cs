@@ -299,6 +299,13 @@ public class SpecQueryTests
         });
         Assert.Equal("new global::FosRest.Engine.EngineConfig { Name = \"TOPdesk\", BaseUrl = \"https://{topdesk_host}\", NextLinkHeaderName = \"X-Next-Page-Url\", " +
                      "ItemsPaths = [\"results\"], AuthScheme = global::FosRest.Engine.AuthScheme.Basic }", code);
+
+        // An app registration keeps its required names even when empty, and drops a default scope.
+        var app = ClientEmitter.EngineInitializer(new EngineConfig
+        {
+            Name = "BC", BaseUrl = "https://bc.test", AppRegistration = new AppRegistrationConfig { DisplayName = "App", ResourceAppId = "r" },
+        });
+        Assert.Contains("AppRegistration = new global::FosRest.Engine.AppRegistrationConfig { DisplayName = \"App\", ResourceAppId = \"r\" }", app);
     }
 
     private sealed class Query : FosRestQuery

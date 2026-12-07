@@ -177,6 +177,12 @@ public sealed record EngineConfig
     public string? DefaultScope { get; init; }
     /// <summary>The <see cref="AuthPlugin"/> used by <see cref="AuthScheme.Custom"/> when a connect call names none.</summary>
     public string? AuthPluginName { get; init; }
+    /// <summary>
+    /// For a Microsoft API: the app registration a device code connect without a client ID finds or makes in the tenant
+    /// (through Microsoft Graph, once per tenant) and signs in as - so the engine works in any tenant without an app of
+    /// its own. Null: a device code connect needs a client ID.
+    /// </summary>
+    public AppRegistrationConfig? AppRegistration { get; init; }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
