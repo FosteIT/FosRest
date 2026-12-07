@@ -10,7 +10,7 @@
       </maml:description>
     </command:details>
     <maml:description>
-      <maml:para>One session per engine, so several APIs can be connected at once. OAuth2 sessions refresh silently within 60 seconds of expiry. When the engine defaults to OAuth2RefreshToken and no -RefreshToken is given, this falls back to device code sign-in - unless -AuthScheme OAuth2RefreshToken was given explicitly.</maml:para>
+      <maml:para>One session per engine, so several APIs can be connected at once. OAuth2 sessions refresh silently within 60 seconds of expiry. When the engine defaults to OAuth2RefreshToken and no -RefreshToken is given, a person signs in: in the browser, or with a device code (-UseDeviceCode, or where no browser can open) - unless -AuthScheme OAuth2RefreshToken was given explicitly. A person's sign-in is remembered for later processes until a disconnect.</maml:para>
     </maml:description>
     <command:syntax>
       <command:syntaxItem>
@@ -40,9 +40,19 @@
             <command:parameterValue required="false" variableLength="false">Custom</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">OAuth2Password</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">JsonRpcLogin</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">OAuth2Interactive</command:parameterValue>
           </command:parameterValueGroup>
           <dev:type>
             <maml:name>AuthScheme</maml:name>
+          </dev:type>
+        </command:parameter>
+        <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+          <maml:name>UseDeviceCode</maml:name>
+          <maml:description>
+            <maml:para>Sign in with a device code - a code to enter on another device's browser - rather than in this one's browser.</maml:para>
+          </maml:description>
+          <dev:type>
+            <maml:name>SwitchParameter</maml:name>
           </dev:type>
         </command:parameter>
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
@@ -176,7 +186,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>ClientId</maml:name>
           <maml:description>
-            <maml:para>The OAuth2 client (application) ID. A device code connect to an engine with an app registration (Business Central) needs none: it finds or makes the app in your tenant, through Microsoft Graph the first time.</maml:para>
+            <maml:para>The OAuth2 client (application) ID. A person's sign-in to an engine with an app registration (Business Central) or a default client (Graph, Azure) needs none.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -206,7 +216,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>RefreshToken</maml:name>
           <maml:description>
-            <maml:para>An OAuth2 refresh token (auth scheme OAuth2RefreshToken). Don't have one? Device code sign-in gets one.</maml:para>
+            <maml:para>An OAuth2 refresh token (auth scheme OAuth2RefreshToken). Don't have one? A person's sign-in (OAuth2Interactive or OAuth2DeviceCode) gets one.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -234,6 +244,16 @@
         <command:parameterValue required="true" variableLength="false">AuthScheme</command:parameterValue>
         <dev:type>
           <maml:name>AuthScheme</maml:name>
+        </dev:type>
+      </command:parameter>
+      <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
+        <maml:name>UseDeviceCode</maml:name>
+        <maml:description>
+          <maml:para>Sign in with a device code - a code to enter on another device's browser - rather than in this one's browser.</maml:para>
+        </maml:description>
+        <command:parameterValue required="false" variableLength="false">SwitchParameter</command:parameterValue>
+        <dev:type>
+          <maml:name>SwitchParameter</maml:name>
         </dev:type>
       </command:parameter>
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
@@ -369,7 +389,7 @@
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>ClientId</maml:name>
         <maml:description>
-          <maml:para>The OAuth2 client (application) ID. A device code connect to an engine with an app registration (Business Central) needs none: it finds or makes the app in your tenant, through Microsoft Graph the first time.</maml:para>
+          <maml:para>The OAuth2 client (application) ID. A person's sign-in to an engine with an app registration (Business Central) or a default client (Graph, Azure) needs none.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
@@ -399,7 +419,7 @@
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>RefreshToken</maml:name>
         <maml:description>
-          <maml:para>An OAuth2 refresh token (auth scheme OAuth2RefreshToken). Don't have one? Device code sign-in gets one.</maml:para>
+          <maml:para>An OAuth2 refresh token (auth scheme OAuth2RefreshToken). Don't have one? A person's sign-in (OAuth2Interactive or OAuth2DeviceCode) gets one.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
@@ -418,7 +438,7 @@
     <command:examples>
       <command:example>
         <maml:title>-------------------------- Example 1 --------------------------</maml:title>
-        <dev:code>Connect-FosRestSession -Engine Graph -TenantId $tenant -ClientId $app -AuthScheme OAuth2DeviceCode</dev:code>
+        <dev:code>Connect-FosRestSession -Engine Graph -UseDeviceCode</dev:code>
         <dev:remarks />
       </command:example>
       <command:example>
@@ -438,7 +458,9 @@
         <maml:para>Ends an engine's session, calling a custom auth plugin's -Logout first.</maml:para>
       </maml:description>
     </command:details>
-    <maml:description />
+    <maml:description>
+      <maml:para>Also forgets the engine's remembered sign-ins, so the next connect signs in again.</maml:para>
+    </maml:description>
     <command:syntax>
       <command:syntaxItem>
         <maml:name>Disconnect-FosRestSession</maml:name>
@@ -564,7 +586,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>ClientId</maml:name>
           <maml:description>
-            <maml:para>The OAuth2 client (application) ID. A device code connect to an engine with an app registration (Business Central) needs none: it finds or makes the app in your tenant, through Microsoft Graph the first time.</maml:para>
+            <maml:para>The OAuth2 client (application) ID. A person's sign-in to an engine with an app registration (Business Central) or a default client (Graph, Azure) needs none.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -594,7 +616,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>RefreshToken</maml:name>
           <maml:description>
-            <maml:para>An OAuth2 refresh token (auth scheme OAuth2RefreshToken). Don't have one? Device code sign-in gets one.</maml:para>
+            <maml:para>An OAuth2 refresh token (auth scheme OAuth2RefreshToken). Don't have one? A person's sign-in (OAuth2Interactive or OAuth2DeviceCode) gets one.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -692,7 +714,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>ClientId</maml:name>
           <maml:description>
-            <maml:para>The OAuth2 client (application) ID. A device code connect to an engine with an app registration (Business Central) needs none: it finds or makes the app in your tenant, through Microsoft Graph the first time.</maml:para>
+            <maml:para>The OAuth2 client (application) ID. A person's sign-in to an engine with an app registration (Business Central) or a default client (Graph, Azure) needs none.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -722,7 +744,7 @@
         <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
           <maml:name>RefreshToken</maml:name>
           <maml:description>
-            <maml:para>An OAuth2 refresh token (auth scheme OAuth2RefreshToken). Don't have one? Device code sign-in gets one.</maml:para>
+            <maml:para>An OAuth2 refresh token (auth scheme OAuth2RefreshToken). Don't have one? A person's sign-in (OAuth2Interactive or OAuth2DeviceCode) gets one.</maml:para>
           </maml:description>
           <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
           <dev:type>
@@ -815,7 +837,7 @@
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>ClientId</maml:name>
         <maml:description>
-          <maml:para>The OAuth2 client (application) ID. A device code connect to an engine with an app registration (Business Central) needs none: it finds or makes the app in your tenant, through Microsoft Graph the first time.</maml:para>
+          <maml:para>The OAuth2 client (application) ID. A person's sign-in to an engine with an app registration (Business Central) or a default client (Graph, Azure) needs none.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
@@ -845,7 +867,7 @@
       <command:parameter required="false" variableLength="false" globbing="false" pipelineInput="False" position="named" aliases="none">
         <maml:name>RefreshToken</maml:name>
         <maml:description>
-          <maml:para>An OAuth2 refresh token (auth scheme OAuth2RefreshToken). Don't have one? Device code sign-in gets one.</maml:para>
+          <maml:para>An OAuth2 refresh token (auth scheme OAuth2RefreshToken). Don't have one? A person's sign-in (OAuth2Interactive or OAuth2DeviceCode) gets one.</maml:para>
         </maml:description>
         <command:parameterValue required="true" variableLength="false">String</command:parameterValue>
         <dev:type>
@@ -2340,6 +2362,7 @@
             <command:parameterValue required="false" variableLength="false">Custom</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">OAuth2Password</command:parameterValue>
             <command:parameterValue required="false" variableLength="false">JsonRpcLogin</command:parameterValue>
+            <command:parameterValue required="false" variableLength="false">OAuth2Interactive</command:parameterValue>
           </command:parameterValueGroup>
           <dev:type>
             <maml:name>AuthScheme</maml:name>

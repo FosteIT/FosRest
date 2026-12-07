@@ -71,6 +71,9 @@ internal sealed class FosRestClientFactory<TClient> : IFosRestClientFactory<TCli
             DefaultThrottleDelay = _options.DefaultThrottleDelay,
             GatewayTimeoutDelay = _options.GatewayTimeoutDelay,
             Interactive = false,
+            // A server remembers nobody's sign-in on its disk.
+            TokenCache = null,
+            AppRegistrationCache = null,
             Connector = (engine, ct) => ConnectionAsync(connection, engine, ct),
         });
         return TClient.Create(context);

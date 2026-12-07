@@ -53,6 +53,8 @@ public sealed class EngineRegistry
 public static class BuiltInEngines
 {
     private const string MicrosoftTokenUrl = "https://login.microsoftonline.com/{TenantId}/oauth2/v2.0/token";
+    /// <summary>Microsoft Graph Command Line Tools, the public client Connect-MgGraph signs in as.</summary>
+    public const string GraphCommandLineTools = "14d82eec-204b-4c2f-b7e8-296a70dab67e";
 
     public static EngineConfig Graph { get; } = new()
     {
@@ -70,6 +72,8 @@ public static class BuiltInEngines
         AuthScheme = AuthScheme.OAuth2RefreshToken,
         TokenUrl = MicrosoftTokenUrl,
         DefaultScope = "https://graph.microsoft.com/.default",
+        // Microsoft Graph Command Line Tools (Connect-MgGraph's app): a person signs in with no app registration of their own.
+        DefaultClientId = GraphCommandLineTools,
     };
 
     public static EngineConfig Azure { get; } = new()
@@ -86,6 +90,8 @@ public static class BuiltInEngines
         AuthScheme = AuthScheme.OAuth2RefreshToken,
         TokenUrl = MicrosoftTokenUrl,
         DefaultScope = "https://management.azure.com/.default",
+        // Azure PowerShell (Connect-AzAccount's app): a person signs in with no app registration of their own.
+        DefaultClientId = "1950a258-227b-4e31-a9cf-717495945fc2",
     };
 
     public static EngineConfig PartnerCenter { get; } = new()

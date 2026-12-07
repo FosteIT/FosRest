@@ -48,6 +48,11 @@ public enum AuthScheme
     /// and password <c>exec</c>'d for a session, which then goes in every envelope rather than a header. Disconnecting logs out.
     /// </summary>
     JsonRpcLogin,
+    /// <summary>
+    /// A person signs in in the browser (authorization code with PKCE, redirected to a listener on localhost) - or with a
+    /// device code where no browser can open. The session then behaves like <see cref="OAuth2RefreshToken"/>.
+    /// </summary>
+    OAuth2Interactive,
 }
 
 /// <summary>How a 404 response is treated.</summary>
@@ -183,6 +188,12 @@ public sealed record EngineConfig
     /// its own. Null: a device code connect needs a client ID.
     /// </summary>
     public AppRegistrationConfig? AppRegistration { get; init; }
+    /// <summary>
+    /// The public client a person signs in as when a connect names no client ID and the engine has no
+    /// <see cref="AppRegistration"/>: Microsoft's own apps every tenant has, e.g. Microsoft Graph Command Line Tools
+    /// (<c>14d82eec-204b-4c2f-b7e8-296a70dab67e</c>) for Graph.
+    /// </summary>
+    public string? DefaultClientId { get; init; }
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {

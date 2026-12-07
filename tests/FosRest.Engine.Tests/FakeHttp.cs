@@ -31,6 +31,10 @@ internal sealed class FakeHttp : HttpMessageHandler
         MaxRetries = maxRetries,
         DefaultThrottleDelay = TimeSpan.Zero,
         GatewayTimeoutDelay = TimeSpan.Zero,
+        // Never a real browser, nor the user's own remembered sign-ins and apps.
+        OpenBrowser = _ => false,
+        TokenCache = null,
+        AppRegistrationCache = null,
     });
 }
 

@@ -10,8 +10,12 @@ public sealed class AppRegistrationTests : IDisposable
 {
     private const string Resource = "996def3d-b36c-4153-8607-a6fd3c01b89f";
     private readonly string _cache = Path.Combine(Path.GetTempPath(), $"fosrest-apps-{Guid.NewGuid():N}.json");
+    private readonly string _tokens = Path.Combine(Path.GetTempPath(), $"fosrest-sign-ins-{Guid.NewGuid():N}.dat");
 
-    public void Dispose() { if (File.Exists(_cache)) File.Delete(_cache); }
+    public void Dispose()
+    {
+        foreach (var file in new[] { _cache, _tokens }) if (File.Exists(file)) File.Delete(file);
+    }
 
     private static readonly EngineConfig Bc = new()
     {
@@ -61,6 +65,7 @@ public sealed class AppRegistrationTests : IDisposable
                 if (r.Method == HttpMethod.Post && path == "/v1.0/applications") { AppExists = true; return FakeHttp.Json($$"""{"id":"obj-1","appId":"{{AppId}}"}""", HttpStatusCode.Created); }
                 if (r.Method == HttpMethod.Get && path.Contains("/v1.0/servicePrincipals") && path.Contains($"appId eq '{AppId}'"))
                     return FakeHttp.Json("""{"value":[]}""");
+                if (r.Method == HttpMethod.Patch && path == "/v1.0/applications/obj-1") return new HttpResponseMessage(HttpStatusCode.NoContent);
                 if (r.Method == HttpMethod.Post && path == "/v1.0/servicePrincipals") return FakeHttp.Json("""{"id":"app-sp"}""", HttpStatusCode.Created);
                 if (r.Method == HttpMethod.Get && path.StartsWith("/v1.0/oauth2PermissionGrants", StringComparison.Ordinal)) return FakeHttp.Json("""{"value":[]}""");
                 if (r.Method == HttpMethod.Post && path == "/v1.0/oauth2PermissionGrants") return FakeHttp.Json("""{"id":"grant-1"}""", HttpStatusCode.Created);
@@ -68,9 +73,6 @@ public sealed class AppRegistrationTests : IDisposable
             return FakeHttp.Json("""{"error":{"message":"unexpected"}}""", HttpStatusCode.NotFound);
         }
     }
-
-    private static string Jwt(string tenant) =>
-        "e30." + Convert.ToBase64String(Encoding.UTF8.GetBytes($$"""{"tid":"{{tenant}}"}""")).TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".sig";
 
     /// <summary>Every delay over at once, recording how long it was meant to be.</summary>
     private sealed class InstantTime : TimeProvider
@@ -83,6 +85,9 @@ public sealed class AppRegistrationTests : IDisposable
         }
     }
 
+    internal static string Jwt(string tenant) =>
+        "e30." + Convert.ToBase64String(Encoding.UTF8.GetBytes($$"""{"tid":"{{tenant}}"}""")).TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".sig";
+
     private (FakeHttp Http, FosRestContext Context, InstantTime Time) Setup(FakeTenant tenant, bool interactive = true)
     {
         var http = new FakeHttp(tenant.Respond);
@@ -90,6 +95,8 @@ public sealed class AppRegistrationTests : IDisposable
         var ctx = new FosRestContext(new FosRestContextOptions
         {
             Handler = http, Host = NullFosRestHost.Instance, Time = time, Interactive = interactive, AppRegistrationCache = _cache,
+            // No browser: the device code fallback, which the fake answers.
+            OpenBrowser = _ => false, TokenCache = _tokens,
         });
         ctx.Engines.Register(Bc);
         return (http, ctx, time);
@@ -120,6 +127,7 @@ public sealed class AppRegistrationTests : IDisposable
         var app = JsonNode.Parse(writes[0].Body!)!;
         Assert.Equal("Fos Test App", (string?)app["displayName"]);
         Assert.True((bool)app["isFallbackPublicClient"]!);
+        Assert.Equal("http://localhost", (string?)app["publicClient"]!["redirectUris"]![0]);
         Assert.Equal("scope-1", (string?)app["requiredResourceAccess"]![0]!["resourceAccess"]![0]!["id"]);
         var grant = JsonNode.Parse(writes[2].Body!)!;
         Assert.Equal("AllPrincipals", (string?)grant["consentType"]);
@@ -150,8 +158,11 @@ public sealed class AppRegistrationTests : IDisposable
         var tenant = new FakeTenant(appExists: true);
         var (http, ctx, _) = Setup(tenant);
         await ctx.Sessions.ConnectAsync("BC", new ConnectOptions { Environment = "Production" }, new RecordingHost());
-        // The app's service principal and grant are missing in the fake, so only those are made; the app isn't touched.
-        Assert.DoesNotContain(Writes(http), w => w.Uri.AbsolutePath.StartsWith("/v1.0/applications", StringComparison.Ordinal));
+        // The app's service principal and grant are missing in the fake, so only those are made; the app only gets the
+        // browser sign-in's redirect it lacked.
+        var app = Assert.Single(Writes(http), w => w.Uri.AbsolutePath.StartsWith("/v1.0/applications", StringComparison.Ordinal));
+        Assert.Equal(HttpMethod.Patch, app.Method);
+        Assert.Equal("http://localhost", (string?)JsonNode.Parse(app.Body!)!["publicClient"]!["redirectUris"]![0]);
     }
 
     [Fact]
@@ -171,7 +182,7 @@ public sealed class AppRegistrationTests : IDisposable
     [Fact]
     public async Task A_remembered_app_since_deleted_is_found_or_made_again()
     {
-        File.WriteAllText(_cache, """{"tid-1|fos test app":{"tenantId":"tid-1","clientId":"gone"}}""");
+        File.WriteAllText(_cache, """{"tid-1|fos test app":{"tenantId":"tid-1","clientId":"gone","loopback":true}}""");
         var tenant = new FakeTenant(appExists: false) { UnknownClientAnswers = 1 };
         var (http, ctx, _) = Setup(tenant);
 
@@ -179,7 +190,8 @@ public sealed class AppRegistrationTests : IDisposable
 
         var codes = http.Requests.Where(r => r.Uri.AbsolutePath.EndsWith("/devicecode", StringComparison.Ordinal))
             .Select(r => HttpUtility.ParseQueryString(r.Body!)["client_id"]).ToList();
-        Assert.Equal(["gone", "14d82eec-204b-4c2f-b7e8-296a70dab67e", "app-1"], codes);
+        // The remembered app checked and found gone, Graph, then the new app checked and signed in to.
+        Assert.Equal(["gone", "14d82eec-204b-4c2f-b7e8-296a70dab67e", "app-1", "app-1"], codes);
         Assert.Contains("app-1", File.ReadAllText(_cache));
     }
 
@@ -187,8 +199,7 @@ public sealed class AppRegistrationTests : IDisposable
     public async Task Not_interactive_and_nothing_remembered_asks_for_a_client_id()
     {
         var (_, ctx, _) = Setup(new FakeTenant(appExists: true), interactive: false);
-        // Not interactive refuses device code before any app lookup.
-        await Assert.ThrowsAsync<FosRestException>(() => ctx.Sessions.ConnectAsync("BC", new ConnectOptions { Environment = "Production" }));
+        await Assert.ThrowsAnyAsync<FosRestException>(() => ctx.Sessions.ConnectAsync("BC", new ConnectOptions { Environment = "Production" }));
     }
 
     [Fact]

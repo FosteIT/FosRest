@@ -21,7 +21,7 @@ public sealed record AppRegistrationConfig
 }
 
 /// <summary>
-/// Finds or makes an <see cref="AppRegistrationConfig"/> app through Microsoft Graph - signed in with a device code as
+/// Finds or makes an <see cref="AppRegistrationConfig"/> app through Microsoft Graph - signed in (browser or device code) as
 /// Microsoft Graph Command Line Tools (Connect-MgGraph's app), with Application.ReadWrite.All and
 /// DelegatedPermissionGrant.ReadWrite.All, so an administrator the first time - and remembers its client ID per tenant
 /// in <see cref="FosRestContextOptions.AppRegistrationCache"/>, so later connects skip Graph.
@@ -29,9 +29,11 @@ public sealed record AppRegistrationConfig
 internal sealed class AppRegistrar(FosRestContext context)
 {
     /// <summary>Microsoft Graph Command Line Tools: Microsoft's public client every tenant has, the one Connect-MgGraph signs in as.</summary>
-    internal const string GraphClientId = "14d82eec-204b-4c2f-b7e8-296a70dab67e";
+    internal const string GraphClientId = BuiltInEngines.GraphCommandLineTools;
     private const string Graph = "https://graph.microsoft.com/v1.0";
     private const string GraphScopes = "https://graph.microsoft.com/Application.ReadWrite.All https://graph.microsoft.com/DelegatedPermissionGrant.ReadWrite.All";
+    /// <summary>The browser sign-in's redirect: Entra accepts any port for it.</summary>
+    internal const string LoopbackRedirect = "http://localhost";
 
     /// <param name="TenantId">The tenant's ID, from the Graph sign-in or the cache.</param>
     /// <param name="Created">The app was made just now: Entra may take a little while to know it.</param>
@@ -41,7 +43,9 @@ internal sealed class AppRegistrar(FosRestContext context)
     /// The app's client ID in <paramref name="tenant"/> (an ID or domain; null: the one remembered, else whichever the
     /// Graph sign-in is in). <paramref name="refresh"/> skips the remembered one - it no longer works.
     /// </summary>
-    public async Task<Registration> ResolveAsync(AppRegistrationConfig app, string tokenUrlTemplate, string? tenant, bool refresh, HttpClient http, IFosRestHost host, CancellationToken ct)
+    /// <param name="signIn">Signs a person in to (token URL, client ID, scope): the browser, else a device code.</param>
+    public async Task<Registration> ResolveAsync(AppRegistrationConfig app, string tokenUrlTemplate, string? tenant, bool refresh, HttpClient http,
+        Func<string, string, string, Task<TokenResult>> signIn, IFosRestHost host, CancellationToken ct)
     {
         if (!refresh && Remembered(app, tenant) is { } known) return known;
         if (!context.Options.Interactive)
@@ -50,9 +54,7 @@ internal sealed class AppRegistrar(FosRestContext context)
         host.WriteInformation($"Finding or making the app registration '{app.DisplayName}' in your tenant: sign in to Microsoft Graph first " +
             "(the first time as an administrator, who consents for everyone). Later connects remember it.");
         var tokenUrl = tokenUrlTemplate.Replace("{TenantId}", string.IsNullOrEmpty(tenant) ? "organizations" : tenant, StringComparison.OrdinalIgnoreCase);
-        var deviceCodeUrl = tokenUrl.EndsWith("/token", StringComparison.Ordinal) ? tokenUrl[..^"/token".Length] + "/devicecode"
-            : throw new ArgumentException($"Cannot derive a device code URL from token URL '{tokenUrl}'.");
-        var token = await OAuth2.DeviceCodeAsync(http, deviceCodeUrl, tokenUrl, GraphClientId, null, GraphScopes, host, context.Time, ct).ConfigureAwait(false);
+        var token = await signIn(tokenUrl, GraphClientId, GraphScopes).ConfigureAwait(false);
         var tenantId = TenantOf(token.AccessToken) ?? tenant
             ?? throw new FosRestAuthException("The Microsoft Graph sign-in didn't say which tenant it is in; give the tenant ID.");
 
@@ -90,9 +92,9 @@ internal sealed class AppRegistrar(FosRestContext context)
             ? JsonPaths.ToScalarString(id)! : throw new FosRestAuthException($"'{Str(resource, "displayName")}' has no delegated scope '{app.Scope}'.");
         var access = new JsonObject { ["resourceAppId"] = app.ResourceAppId, ["resourceAccess"] = new JsonArray(new JsonObject { ["id"] = scopeId, ["type"] = "Scope" }) };
 
-        // The app: a public client (device code sign-in) asking for the scope.
+        // The app: a public client (browser sign-in to localhost, or device code) asking for the scope.
         var created = false;
-        var application = First(await Call(HttpMethod.Get, $"/applications?$filter={Filter($"displayName eq '{app.DisplayName.Replace("'", "''", StringComparison.Ordinal)}'")}&$select=id,appId,displayName,requiredResourceAccess,isFallbackPublicClient").ConfigureAwait(false));
+        var application = First(await Call(HttpMethod.Get, $"/applications?$filter={Filter($"displayName eq '{app.DisplayName.Replace("'", "''", StringComparison.Ordinal)}'")}&$select=id,appId,displayName,requiredResourceAccess,isFallbackPublicClient,publicClient").ConfigureAwait(false));
         if (application is null)
         {
             host.WriteInformation($"Making the app registration '{app.DisplayName}'.");
@@ -101,6 +103,7 @@ internal sealed class AppRegistrar(FosRestContext context)
                 ["displayName"] = app.DisplayName,
                 ["signInAudience"] = "AzureADMyOrg",
                 ["isFallbackPublicClient"] = true,
+                ["publicClient"] = new JsonObject { ["redirectUris"] = new JsonArray(LoopbackRedirect) },
                 ["requiredResourceAccess"] = new JsonArray(access),
             }).ConfigureAwait(false);
             created = true;
@@ -117,8 +120,15 @@ internal sealed class AppRegistrar(FosRestContext context)
                 list.Add(new JsonObject { ["id"] = scopeId, ["type"] = "Scope" });
                 patch = true;
             }
-            if (patch)
-                await Call(HttpMethod.Patch, $"/applications/{Str(application, "id")}", new JsonObject { ["isFallbackPublicClient"] = true, ["requiredResourceAccess"] = required.DeepClone() }).ConfigureAwait(false);
+            var redirects = application["publicClient"]?["redirectUris"] as JsonArray ?? [];
+            var addRedirect = !redirects.Any(u => JsonPaths.ToScalarString(u) == LoopbackRedirect);
+            if (patch || addRedirect)
+            {
+                var change = new JsonObject { ["isFallbackPublicClient"] = true, ["requiredResourceAccess"] = required.DeepClone() };
+                if (addRedirect)
+                    change["publicClient"] = new JsonObject { ["redirectUris"] = new JsonArray([.. redirects.Select(u => u?.DeepClone()), JsonValue.Create(LoopbackRedirect)]) };
+                await Call(HttpMethod.Patch, $"/applications/{Str(application, "id")}", change).ConfigureAwait(false);
+            }
         }
         var clientId = Str(application, "appId");
 
@@ -158,7 +168,8 @@ internal sealed class AppRegistrar(FosRestContext context)
         catch (Exception ex) when (ex is FormatException or JsonException) { return null; }
     }
 
-    // --- Remembered client IDs: { "<tenant as given, or its ID>|<display name>": { "tenantId": ..., "clientId": ... } }.
+    // --- Remembered client IDs: { "<tenant as given, or its ID>|<display name>": { "tenantId": ..., "clientId": ..., "loopback": true } }.
+    // "loopback": the app was checked for the localhost redirect; entries without it are looked up again.
 
     private Registration? Remembered(AppRegistrationConfig app, string? tenant)
     {
@@ -175,7 +186,7 @@ internal sealed class AppRegistrar(FosRestContext context)
     {
         if (context.Options.AppRegistrationCache is not { } path) return;
         var cache = Load();
-        var entry = new JsonObject { ["tenantId"] = registration.TenantId, ["clientId"] = registration.ClientId };
+        var entry = new JsonObject { ["tenantId"] = registration.TenantId, ["clientId"] = registration.ClientId, ["loopback"] = true };
         cache[Key(registration.TenantId, app)] = entry;
         if (!string.IsNullOrEmpty(tenant)) cache[Key(tenant, app)] = entry.DeepClone();
         try
@@ -197,5 +208,6 @@ internal sealed class AppRegistrar(FosRestContext context)
     private static string Key(string tenant, AppRegistrationConfig app) => $"{tenant.ToLowerInvariant()}|{app.DisplayName.ToLowerInvariant()}";
 
     private static Registration? FromEntry(JsonNode? entry) =>
-        JsonPaths.ToScalarString(entry?["tenantId"]) is { } t && JsonPaths.ToScalarString(entry?["clientId"]) is { } c ? new Registration(t, c, false) : null;
+        JsonPaths.ToScalarString(entry?["tenantId"]) is { } t && JsonPaths.ToScalarString(entry?["clientId"]) is { } c && entry?["loopback"]?.GetValueKind() == JsonValueKind.True
+            ? new Registration(t, c, false) : null;
 }

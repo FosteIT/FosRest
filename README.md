@@ -88,8 +88,8 @@ Changes from the PowerShell engine:
   connections and log to `ILogger` tagged with the connection. Credentials are read when a connection is first used,
   again after a configuration reload, and from a source of your own (`IFosRestConnectionSource`, e.g. a customer
   database; `factory.Reset("acme")` after a change). A name no source knows fails - there is no fallback to another
-  connection. Server defaults: 100 s timeout, 3 retries with short waits, and no device code sign-in (nobody is there
-  to enter the code). Which customers a user may reach is the app's to check before `For(...)`.
+  connection. Server defaults: 100 s timeout, 3 retries with short waits, no person's sign-in (nobody is there to
+  enter a code or open a browser), and no remembered sign-ins or app registrations on disk. Which customers a user may reach is the app's to check before `For(...)`.
 - A family whose APIs live in different places: a source can name an `engine` of its own (UniFi's cloud Site Manager
   beside the Network API every console serves - `Connect-FosUniFi` and `Connect-FosUniFiConsole` in one module), a
   `server` from its spec's list (the one whose path fits every host), and a `service` for `{Service}` in its nouns.
@@ -109,11 +109,20 @@ Changes from the PowerShell engine:
   (`/v2.0`, `/microsoft/automation/v2.0`). An entity whose key has several properties gets a list only, for now.
 - Engines whose base URL depends on who signs in: `{TenantId}` and `{Environment}` in an engine's `baseUrl` are filled by
   `Connect-... -TenantId -Environment` (Business Central's `https://api.businesscentral.dynamics.com/v2.0/{TenantId}/{Environment}/api`).
-- Microsoft engines that register their own app (`appRegistration` in the engine): a device code connect without
-  `-ClientId` finds or makes the app in the tenant through Microsoft Graph (public client, the API's delegated scope,
-  tenant-wide consent), takes the tenant from the sign-in, and remembers the client ID per tenant in
+- A person's sign-in (`OAuth2Interactive`, the default when an engine wants a refresh token and none is given): the
+  browser, redirected to a listener on `http://localhost:<port>` with PKCE, like `Connect-MgGraph` and
+  `Connect-AzAccount`. It falls back to a device code over SSH or with no display; `-UseDeviceCode` asks for one.
+  Without `-TenantId`, Microsoft's `organizations` endpoint signs in and the token's tenant fills `{TenantId}`.
+  Sign-ins ask for `offline_access` and are remembered: the refresh token goes in
+  `%LOCALAPPDATA%/FosRest/sign-ins.dat` (DPAPI-encrypted on Windows, owner-only elsewhere), so a new process
+  connects without anyone signing in until a disconnect. Servers (the DI factory) remember nothing.
+- Microsoft engines (Entra token URL) get a Connect with parameter sets: the browser (default), `-UseDeviceCode`,
+  `-TenantId -ClientId -ClientSecret` (the app itself), or `-RefreshToken`. With no `-ClientId`, a person signs in as
+  the engine's `defaultClientId` (Graph: Microsoft Graph Command Line Tools; Azure: Azure PowerShell) or its
+  `appRegistration`: the app is found or made in the tenant through Microsoft Graph (public client, `http://localhost`
+  redirect, the API's delegated scope, tenant-wide consent), and its client ID is remembered per tenant in
   `%LOCALAPPDATA%/FosRest/app-registrations.json`. A just-made app Entra doesn't know yet is waited for; a remembered
-  one since deleted is found or made again. Device code sign-ins also ask for `offline_access`, so they get a refresh token.
+  one since deleted is found or made again.
   An engine's `ifMatch` goes with every PATCH, PUT and DELETE that sends none of its own (Business Central's `*`).
 - `"nounFromOperationId": true` (Meraki) names writes with no resource of their own after their operationId, verb and all:
   `rebootDevice` → `Restart-FosMerakiDevice`, `checkinNetworkSmDevices` → `Invoke-FosMerakiNetworkSmDevicesCheckin`.

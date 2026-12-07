@@ -473,6 +473,9 @@ internal static partial class CmdletEmitter
                 ?? FosRest.Engine.BuiltInEngines.All.FirstOrDefault(d => string.Equals(d.Name, engine, StringComparison.OrdinalIgnoreCase));
             var hostless = config?.BaseUrl.Contains('{') == true;
             var baseUrl = hostless ? " -BaseUrl https://yourcompany.example.com" : "";
+            // Microsoft's sign-in (Entra ID) for a person: the browser, a device code or an app's secret, as parameter sets.
+            var entra = config is not null && IsEntra(config);
+            var environment = config?.BaseUrl.Contains("{Environment}", StringComparison.OrdinalIgnoreCase) == true ? " -Environment Production" : "";
             var signIn = config?.AuthScheme switch
             {
                 FosRest.Engine.AuthScheme.Basic => ($"{connect}{baseUrl} -Credential (Get-Credential)", "Signs in with a user name and password (or an application password)."),
@@ -480,15 +483,21 @@ internal static partial class CmdletEmitter
                 FosRest.Engine.AuthScheme.OAuth2Password => ($"{connect}{baseUrl} -Credential (Get-Credential) -ClientId <client id>", "Signs in with an API user's name and password."),
                 FosRest.Engine.AuthScheme.ApiKey => ($"{connect}{baseUrl} -ApiKey $env:API_KEY", "Signs in with an API key."),
                 FosRest.Engine.AuthScheme.OAuth2ClientCredentials => ($"{connect}{baseUrl} -TenantId <tenant> -ClientId <app id> -ClientSecret (Read-Host -AsSecureString)", "Signs in as an app registration."),
-                FosRest.Engine.AuthScheme.OAuth2RefreshToken or FosRest.Engine.AuthScheme.OAuth2DeviceCode => ($"{connect}{baseUrl} -TenantId <tenant> -ClientId <app id>", "Signs in interactively with a device code."),
+                _ when entra => ($"{connect}{environment}", "Signs you in in the browser - with no app registration of your own - and remembers the sign-in until Disconnect-" + $"{m.Prefix}{engine}."),
+                FosRest.Engine.AuthScheme.OAuth2RefreshToken or FosRest.Engine.AuthScheme.OAuth2DeviceCode or FosRest.Engine.AuthScheme.OAuth2Interactive =>
+                    ($"{connect}{baseUrl} -ClientId <app id>", "Signs in in the browser, or with a device code where there is none."),
                 _ => ($"{connect}{baseUrl}", "Connects."),
             };
             w.Line().CmdletDoc($"Signs in to {engine}, so this module's cmdlets need no credentials of their own.",
                 [$"Keeps one {engine} session for this process; every {m.ModuleName} cmdlet uses it until Disconnect-{m.Prefix}{engine}. OAuth2 sessions refresh their token silently before it expires." +
                  (hostless ? $" {engine} has no fixed host, so -BaseUrl names yours." : "")],
-                [signIn, ($"{connect}{baseUrl} -PassThru", "Connects and shows the session (without secrets).")]);
-            w.Line($"[Cmdlet(VerbsCommunications.Connect, {noun})]").Line("[OutputType(typeof(SessionInfo))]");
-            w.Line($"public sealed class Connect{id}Command : ConnectSessionCmdletBase {{ protected override string TargetEngine => {literal}; }}");
+                entra
+                    ? [signIn,
+                       ($"{connect}{environment} -UseDeviceCode", "Signs in with a device code: a code to enter in a browser anywhere, for SSH sessions and other places without one."),
+                       ($"{connect}{environment} -TenantId <tenant> -ClientId <app id> -ClientSecret (Read-Host -AsSecureString)", "Signs in as an app registration, with no person: for scripts that run unattended.")]
+                    : [signIn, ($"{connect}{baseUrl} -PassThru", "Connects and shows the session (without secrets).")]);
+            w.Line($"[Cmdlet(VerbsCommunications.Connect, {noun}{(entra ? ", DefaultParameterSetName = \"Interactive\"" : "")})]").Line("[OutputType(typeof(SessionInfo))]");
+            w.Line($"public sealed class Connect{id}Command : {(entra ? "EntraConnectCmdletBase" : "ConnectSessionCmdletBase")} {{ protected override string TargetEngine => {literal}; }}");
 
             w.Line().CmdletDoc($"Ends the {engine} session.", [$"Forgets the session {connect} made; {m.ModuleName} cmdlets need a new one after this."],
                 [($"Disconnect-{m.Prefix}{engine}", "Ends the session.")]);
@@ -503,4 +512,13 @@ internal static partial class CmdletEmitter
         }
         return w.ToString();
     }
+
+    /// <summary>
+    /// An engine a person signs in to with Microsoft's identity platform (Entra ID): its token URL is Microsoft's, and its
+    /// auth scheme a person's sign-in. Its Connect gets <c>EntraConnectCmdletBase</c>'s parameter sets.
+    /// </summary>
+    internal static bool IsEntra(FosRest.Engine.EngineConfig config) =>
+        config.AuthScheme is FosRest.Engine.AuthScheme.OAuth2RefreshToken or FosRest.Engine.AuthScheme.OAuth2Interactive or FosRest.Engine.AuthScheme.OAuth2DeviceCode
+        && Uri.TryCreate(config.TokenUrl?.Replace("{TenantId}", "x", StringComparison.OrdinalIgnoreCase), UriKind.Absolute, out var token)
+        && (token.Host.StartsWith("login.microsoftonline.", StringComparison.OrdinalIgnoreCase) || token.Host.Equals("login.chinacloudapi.cn", StringComparison.OrdinalIgnoreCase));
 }

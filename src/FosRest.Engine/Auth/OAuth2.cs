@@ -50,6 +50,18 @@ internal static class OAuth2
         return ToTokenResult(body!, tokenUrl, time);
     }
 
+    /// <summary>
+    /// Whether the authorization server knows <paramref name="clientId"/>: asks for a device code it never uses. Null when
+    /// it does, else its error (Microsoft's AADSTS700016 for an app the tenant doesn't have, or doesn't have yet).
+    /// </summary>
+    public static async Task<string?> ProbeClientAsync(HttpClient http, string deviceCodeUrl, string clientId, string? scope, CancellationToken ct)
+    {
+        var form = new Dictionary<string, string> { ["client_id"] = clientId };
+        if (!string.IsNullOrEmpty(scope)) form["scope"] = scope;
+        var (ok, body, raw) = await PostFormAsync(http, deviceCodeUrl, form, ct).ConfigureAwait(false);
+        return ok ? null : Describe(JsonPaths.ToScalarString(body?["error"]), body, raw);
+    }
+
     public static async Task<TokenResult> DeviceCodeAsync(
         HttpClient http, string deviceCodeUrl, string tokenUrl, string clientId, string? clientSecret, string? scope,
         IFosRestHost host, TimeProvider time, CancellationToken ct)

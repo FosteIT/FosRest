@@ -49,6 +49,20 @@ public sealed class FosRestContextOptions
     /// </summary>
     public string? AppRegistrationCache { get; init; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FosRest", "app-registrations.json");
+
+    /// <summary>
+    /// The file remembering interactive sign-ins (browser or device code): their refresh tokens, so a new process connects
+    /// without signing in again until a disconnect. Encrypted for the current user on Windows, owner-only elsewhere.
+    /// Default <c>%LOCALAPPDATA%/FosRest/sign-ins.dat</c>; null: remember nothing.
+    /// </summary>
+    public string? TokenCache { get; init; } =
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FosRest", "sign-ins.dat");
+
+    /// <summary>
+    /// Opens a sign-in page in the user's browser; false when there is no browser to open (then a device code is used).
+    /// Default: the system browser, but not over SSH or on Linux without a display.
+    /// </summary>
+    public Func<Uri, bool>? OpenBrowser { get; init; }
 }
 
 /// <summary>

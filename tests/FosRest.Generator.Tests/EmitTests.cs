@@ -45,6 +45,22 @@ public class EmitTests
     }
 
     [Fact]
+    public void Microsoft_engines_connect_with_the_entra_parameter_sets()
+    {
+        var graph = ModuleModel.Create(Product, "Fos.Graph", [Config()]);
+        var code = CmdletEmitter.Engines(graph);
+        Assert.Contains("DefaultParameterSetName = \"Interactive\"", code);
+        Assert.Contains(": EntraConnectCmdletBase", code);
+        Assert.Contains("-UseDeviceCode", code);
+
+        var topdesk = ModuleModel.Create(Product, "Fos.TOPdesk", [Config("TOPdeskIncident", "TOPdesk")]);
+        Assert.Contains(": ConnectSessionCmdletBase", CmdletEmitter.Engines(topdesk));
+
+        Assert.True(CmdletEmitter.IsEntra(FosRest.Engine.BuiltInEngines.All.Single(e => e.Name == "Azure")));
+        Assert.False(CmdletEmitter.IsEntra(new FosRest.Engine.EngineConfig { Name = "Forti", BaseUrl = "https://x", AuthScheme = FosRest.Engine.AuthScheme.OAuth2Password, TokenUrl = "https://customerapiauth.fortinet.com/api/v1/oauth/token/" }));
+    }
+
+    [Fact]
     public void Legacy_PS_module_names_still_map_to_a_client()
     {
         var m = ModuleModel.Create(Product, "PS.Azure.Compute", [Config("AzureDisk", "Azure")]);

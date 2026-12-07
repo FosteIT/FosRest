@@ -19,12 +19,168 @@ public sealed class SessionManager
     private const int AppReplicationAttempts = 12;
 
     private readonly AppRegistrar _registrar;
+    private readonly TokenCache _tokens;
 
     internal SessionManager(FosRestContext context)
     {
         _context = context;
         _registrar = new AppRegistrar(context);
+        _tokens = new TokenCache(context);
     }
+
+    /// <summary>
+    /// A person's sign-in - in the browser (<paramref name="browser"/>, else or failing that a device code) - as the client
+    /// given, the engine's <see cref="EngineConfig.AppRegistration"/> or its <see cref="EngineConfig.DefaultClientId"/>.
+    /// A remembered sign-in for the same engine, client, tenant and scope is used instead when it still works. Without a
+    /// tenant, Microsoft's <c>organizations</c> endpoint signs in, and the token's <c>tid</c> fills the tenant from then on.
+    /// </summary>
+    private async Task<SessionInfo> ConnectPersonAsync(EngineConfig config, ConnectOptions options, bool browser, IFosRestHost host, CancellationToken ct)
+    {
+        var http = _context.GetHttpClient(config.SkipCertificateCheck || options.SkipCertificateCheck);
+        var template = options.TokenUrl ?? config.TokenUrl
+            ?? throw new ArgumentException($"A token URL is required to sign in to engine '{config.Name}'.");
+        // The base URL's other placeholders are checked now, not after someone has signed in.
+        if (options.BaseUrl is null && string.IsNullOrEmpty(options.TenantId))
+        {
+            var probe = options.MemberwiseCloneOptions();
+            probe.TenantId = "tenant";
+            FillBaseUrl(config.BaseUrl, probe);
+        }
+        Task<TokenResult> SignIn(string tokenUrl, string clientId, string? scope, string? deviceCodeUrl = null) =>
+            PersonTokenAsync(http, tokenUrl, deviceCodeUrl, clientId, options.ClientSecret, scope, browser, host, ct);
+
+        // The client: given, the engine's own app in the tenant, or a public client every tenant has.
+        AppRegistrar.Registration? registration = null;
+        if (string.IsNullOrEmpty(options.ClientId))
+        {
+            if (config.AppRegistration is { } app)
+            {
+                registration = await _registrar.ResolveAsync(app, template, options.TenantId, refresh: false, http, (u, c, sc) => SignIn(u, c, sc), host, ct).ConfigureAwait(false);
+                options = WithRegistration(options, registration);
+            }
+            else if (config.DefaultClientId is { } publicClient)
+            {
+                options = options.MemberwiseCloneOptions();
+                options.ClientId = publicClient;
+            }
+            else throw new ArgumentException($"A client ID is required to sign in to engine '{config.Name}'.");
+        }
+        var clientId = options.ClientId!;
+        var scope = WithOfflineAccess(options.Scope ?? config.DefaultScope);
+        string TokenUrl(string? tenant) => template.Replace("{TenantId}", string.IsNullOrEmpty(tenant) ? "organizations" : tenant, StringComparison.OrdinalIgnoreCase);
+        string? DeviceCodeUrl(string? tenant) => options.DeviceCodeUrl?.Replace("{TenantId}", string.IsNullOrEmpty(tenant) ? "organizations" : tenant, StringComparison.OrdinalIgnoreCase);
+
+        // A remembered sign-in, if it still works.
+        var cacheKey = TokenCache.Key(config.Name, clientId, options.TenantId, scope);
+        TokenResult? token = null;
+        string? tenantId = options.TenantId;
+        if (_tokens.Get(cacheKey) is { } remembered)
+        {
+            try
+            {
+                tenantId ??= remembered.TenantId;
+                token = await OAuth2.ExchangeAsync(http, TokenUrl(tenantId),
+                    OAuth2.GrantForm(AuthScheme.OAuth2RefreshToken, clientId, options.ClientSecret, scope, remembered.RefreshToken), _context.Time, ct).ConfigureAwait(false);
+                host.WriteVerbose($"Signed in to engine '{config.Name}' with the remembered sign-in (disconnecting forgets it).");
+            }
+            catch (FosRestAuthException ex)
+            {
+                host.WriteVerbose($"The remembered sign-in for engine '{config.Name}' no longer works ({ex.Message}); signing in again.");
+                _tokens.Remove(cacheKey);
+                tenantId = options.TenantId;
+            }
+        }
+
+        if (token is null)
+        {
+            if (!_context.Options.Interactive) throw NotInteractive(config);
+            // An app found or made here: make sure Entra knows it before anyone signs in - a browser shows its errors
+            // without ever coming back.
+            if (registration is not null)
+                (registration, options) = await EnsureKnownAsync(config, registration, options, template, scope, http, (u, c, sc) => SignIn(u, c, sc), host, ct).ConfigureAwait(false);
+            clientId = options.ClientId!;
+            token = await SignIn(TokenUrl(options.TenantId), clientId, scope, DeviceCodeUrl(options.TenantId)).ConfigureAwait(false);
+            tenantId = options.TenantId;
+        }
+        if (string.IsNullOrEmpty(token.RefreshToken))
+            throw new FosRestAuthException($"Signing in to engine '{config.Name}' returned no refresh token, so the session couldn't last: the app registration may not allow 'offline_access'.");
+
+        tenantId ??= AppRegistrar.TenantOf(token.AccessToken);
+        if (string.IsNullOrEmpty(options.TenantId) && tenantId is not null)
+        {
+            options = options.MemberwiseCloneOptions();
+            options.TenantId = tenantId;
+        }
+        // From here on it is an ordinary refresh-token session.
+        var session = new Session
+        {
+            Engine = config.Name, AuthScheme = AuthScheme.OAuth2RefreshToken, SkipCertificateCheck = options.SkipCertificateCheck,
+            BaseUrl = NormalizeBaseUrl(options.BaseUrl ?? FillBaseUrl(config.BaseUrl, options)),
+            TokenUrl = TokenUrl(tenantId), TokenRequestJson = config.TokenRequestJson, ClientId = clientId, ClientSecret = options.ClientSecret, Scope = scope,
+            CacheKey = cacheKey, CacheTenant = tenantId,
+        };
+        Apply(session, token);
+        _tokens.Set(cacheKey, new TokenCache.Entry(session.RefreshToken!, tenantId));
+        if (config.JsonRpc?.TokenExchangePath is not null) await ExchangeForSessionAsync(http, config, session, ct).ConfigureAwait(false);
+        _sessions[config.Name] = session;
+        return session.ToInfo();
+    }
+
+    /// <summary>
+    /// Waits until Entra knows the app (AADSTS700016 for one made moments ago: it is still replicating), or finds or makes
+    /// it again when a remembered one is gone.
+    /// </summary>
+    private async Task<(AppRegistrar.Registration, ConnectOptions)> EnsureKnownAsync(EngineConfig config, AppRegistrar.Registration registration, ConnectOptions options,
+        string template, string? scope, HttpClient http, Func<string, string, string, Task<TokenResult>> signIn, IFosRestHost host, CancellationToken ct)
+    {
+        var deviceCodeUrl = DeriveUrl(template.Replace("{TenantId}", options.TenantId ?? "organizations", StringComparison.OrdinalIgnoreCase), "/devicecode");
+        if (deviceCodeUrl is null) return (registration, options);
+        var lookedAgain = false;
+        for (var attempt = 1; ; attempt++)
+        {
+            var error = await OAuth2.ProbeClientAsync(http, deviceCodeUrl, options.ClientId!, scope, ct).ConfigureAwait(false);
+            if (error is null || !error.Contains("AADSTS700016", StringComparison.Ordinal)) return (registration, options);
+            if (registration.Created && attempt < AppReplicationAttempts)
+            {
+                host.WriteInformation($"Entra doesn't know the new app registration yet; trying again in {AppReplicationDelay.TotalSeconds:0} seconds.");
+                await Task.Delay(AppReplicationDelay, _context.Time, ct).ConfigureAwait(false);
+                continue;
+            }
+            if (registration.Created || lookedAgain)
+                throw new FosRestAuthException($"Entra doesn't know the app registration '{config.AppRegistration!.DisplayName}' ({options.ClientId}): {error}");
+            lookedAgain = true;
+            registration = await _registrar.ResolveAsync(config.AppRegistration!, template, options.TenantId, refresh: true, http, signIn, host, ct).ConfigureAwait(false);
+            options = WithRegistration(options, registration);
+        }
+    }
+
+    /// <summary>A person's token: in the browser when <paramref name="browser"/> and one opens, else with a device code.</summary>
+    private async Task<TokenResult> PersonTokenAsync(HttpClient http, string tokenUrl, string? deviceCodeUrl, string clientId, string? clientSecret, string? scope,
+        bool browser, IFosRestHost host, CancellationToken ct)
+    {
+        if (browser && DeriveUrl(tokenUrl, "/authorize") is { } authorizeUrl)
+        {
+            var token = await BrowserSignIn.SignInAsync(http, authorizeUrl, tokenUrl, clientId, clientSecret, scope, host,
+                _context.Options.OpenBrowser ?? BrowserSignIn.OpenSystemBrowser, _context.Time, ct).ConfigureAwait(false);
+            if (token is not null) return token;
+            host.WriteInformation("No browser to sign in with here: signing in with a device code instead.");
+        }
+        deviceCodeUrl ??= DeriveUrl(tokenUrl, "/devicecode")
+            ?? throw new ArgumentException($"Cannot derive a device code URL from token URL '{tokenUrl}'; give one explicitly.");
+        return await OAuth2.DeviceCodeAsync(http, deviceCodeUrl, tokenUrl, clientId, clientSecret, scope, host, _context.Time, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Microsoft's layout: the authorize and device code endpoints beside <c>.../token</c>.</summary>
+    private static string? DeriveUrl(string tokenUrl, string replacement) =>
+        tokenUrl.EndsWith("/token", StringComparison.Ordinal) ? tokenUrl[..^"/token".Length] + replacement : null;
+
+    /// <summary>A refresh token is what keeps the session going, and OpenID providers (Microsoft's) only give one for offline_access.</summary>
+    private static string? WithOfflineAccess(string? scope) =>
+        string.IsNullOrEmpty(scope) || scope.Split(' ').Contains("offline_access") ? scope : scope + " offline_access";
+
+    private static FosRestException NotInteractive(EngineConfig config) => new(
+        $"Engine '{config.Name}' would need someone to sign in, and no one is here to: this context isn't interactive. " +
+        "Connect with a refresh token, client credentials or another scheme.");
 
     /// <summary>The options with the app registration's client ID, and its tenant when none was given.</summary>
     private static ConnectOptions WithRegistration(ConnectOptions options, AppRegistrar.Registration registration)
@@ -46,27 +202,13 @@ public sealed class SessionManager
         var scheme = r.Scheme;
         if (scheme == AuthScheme.OAuth2RefreshToken && string.IsNullOrEmpty(options.RefreshToken) && options.AuthScheme is null)
         {
-            host.WriteInformation(
-                $"No refresh token supplied for engine '{config.Name}' - falling back to interactive device code sign-in " +
-                "(set the auth scheme to OAuth2RefreshToken explicitly to require one instead).");
-            scheme = AuthScheme.OAuth2DeviceCode;
+            host.WriteVerbose($"No refresh token for engine '{config.Name}': signing in interactively (set the auth scheme to OAuth2RefreshToken to require one).");
+            scheme = AuthScheme.OAuth2Interactive;
         }
-        if (scheme == AuthScheme.OAuth2DeviceCode && !_context.Options.Interactive)
-            throw new FosRestException(
-                $"Engine '{config.Name}' would need a device code sign-in, and no one is here to enter the code: this context isn't interactive. " +
-                "Connect with a refresh token, client credentials or another scheme.");
+        if (scheme is AuthScheme.OAuth2Interactive or AuthScheme.OAuth2DeviceCode)
+            return await ConnectPersonAsync(config, options, scheme == AuthScheme.OAuth2Interactive, host, ct).ConfigureAwait(false);
 
-        // No client ID for a Microsoft API that can register its own app: find or make it in the tenant (and learn the tenant).
         var http = _context.GetHttpClient(config.SkipCertificateCheck || options.SkipCertificateCheck);
-        AppRegistrar.Registration? registration = null;
-        if (scheme == AuthScheme.OAuth2DeviceCode && string.IsNullOrEmpty(options.ClientId) && config.AppRegistration is { } app
-            && (options.TokenUrl ?? config.TokenUrl) is { } tokenUrlTemplate)
-        {
-            registration = await _registrar.ResolveAsync(app, tokenUrlTemplate, options.TenantId, refresh: false, http, host, ct).ConfigureAwait(false);
-            options = WithRegistration(options, registration);
-            r = Resolve(config, options);
-        }
-
         var session = new Session { Engine = config.Name, AuthScheme = scheme, BaseUrl = NormalizeBaseUrl(options.BaseUrl ?? FillBaseUrl(config.BaseUrl, options)), SkipCertificateCheck = options.SkipCertificateCheck };
 
         switch (scheme)
@@ -95,7 +237,7 @@ public sealed class SessionManager
                 if (r.TokenUrl is null || string.IsNullOrEmpty(options.ClientId) || string.IsNullOrEmpty(options.RefreshToken))
                     throw new ArgumentException(
                         "A token URL, client ID and refresh token are required for auth scheme 'OAuth2RefreshToken' (a client secret only for a " +
-                        "confidential app registration). No refresh token yet? Use auth scheme 'OAuth2DeviceCode' to obtain one interactively.");
+                        "confidential app registration). No refresh token yet? Use auth scheme 'OAuth2Interactive' or 'OAuth2DeviceCode' to sign in.");
                 FillOAuth2(session, r, options, config);
                 session.RefreshToken = options.RefreshToken;
                 Apply(session, await Exchange(http, session, ct).ConfigureAwait(false));
@@ -115,48 +257,6 @@ public sealed class SessionManager
                     session.Username = null;
                     session.Password = null;
                 }
-                break;
-
-            case AuthScheme.OAuth2DeviceCode:
-                if (r.TokenUrl is null || string.IsNullOrEmpty(options.ClientId))
-                    throw new ArgumentException("A token URL and client ID are required for auth scheme 'OAuth2DeviceCode'.");
-                var deviceCodeUrl = r.DeviceCodeUrl ?? (r.TokenUrl.EndsWith("/token", StringComparison.Ordinal)
-                    ? r.TokenUrl[..^"/token".Length] + "/devicecode"
-                    : throw new ArgumentException($"Cannot derive a device code URL from token URL '{r.TokenUrl}'; give one explicitly."));
-                // A refresh token is what keeps the session going, and OpenID providers (Microsoft's) only give one for offline_access.
-                var deviceScope = string.IsNullOrEmpty(r.Scope) || r.Scope.Split(' ').Contains("offline_access") ? r.Scope : r.Scope + " offline_access";
-                TokenResult token;
-                for (var attempt = 1; ; attempt++)
-                {
-                    try
-                    {
-                        token = await OAuth2.DeviceCodeAsync(http, deviceCodeUrl, r.TokenUrl!, options.ClientId!, options.ClientSecret, deviceScope, host, _context.Time, ct)
-                            .ConfigureAwait(false);
-                        break;
-                    }
-                    // AADSTS700016: the tenant doesn't know the client ID - an app made moments ago (Entra is still replicating
-                    // it: wait), or a remembered one since deleted (find or make it again, once).
-                    catch (FosRestAuthException ex) when (registration is not null && ex.Message.Contains("AADSTS700016", StringComparison.Ordinal)
-                        && attempt <= (registration.Created ? AppReplicationAttempts : 1))
-                    {
-                        if (registration.Created)
-                        {
-                            host.WriteInformation($"Entra doesn't know the new app registration yet; trying again in {AppReplicationDelay.TotalSeconds:0} seconds.");
-                            await Task.Delay(AppReplicationDelay, _context.Time, ct).ConfigureAwait(false);
-                            continue;
-                        }
-                        registration = await _registrar.ResolveAsync(config.AppRegistration!, options.TokenUrl ?? config.TokenUrl!, options.TenantId, refresh: true, http, host, ct).ConfigureAwait(false);
-                        options = WithRegistration(options, registration);
-                        r = Resolve(config, options);
-                    }
-                }
-                if (string.IsNullOrEmpty(token.RefreshToken))
-                    throw new FosRestAuthException(
-                        $"Device code sign-in for engine '{config.Name}' returned no refresh token - the app registration may not have the 'offline_access' scope granted.");
-                // From here on it is an ordinary refresh-token session.
-                session.AuthScheme = AuthScheme.OAuth2RefreshToken;
-                FillOAuth2(session, r, options, config);
-                Apply(session, token);
                 break;
 
             case AuthScheme.JsonRpcLogin:
@@ -236,6 +336,8 @@ public sealed class SessionManager
     public async Task DisconnectAsync(string engine, IFosRestHost? host = null, CancellationToken ct = default)
     {
         host ??= _context.Host;
+        // Signing out: forget the engine's remembered sign-ins too, connected in this process or not.
+        if (_context.Engines.TryGet(engine, out var registered)) _tokens.RemoveEngine(registered.Name);
         if (!_sessions.TryRemove(engine, out var session)) return;
         if (session.AuthScheme == AuthScheme.JsonRpcLogin && _context.Engines.TryGet(session.Engine, out var config) && config.JsonRpc?.LogoutUrl is { } logoutUrl)
         {
@@ -402,6 +504,7 @@ public sealed class SessionManager
         try
         {
             Apply(session, await Exchange(http, session, ct).ConfigureAwait(false));
+            if (session.CacheKey is not null) _tokens.Set(session.CacheKey, new TokenCache.Entry(session.RefreshToken!, session.CacheTenant));
             if (session.SessionInBody && _context.Engines.TryGet(session.Engine, out var config) && config.JsonRpc?.TokenExchangePath is not null)
                 await ExchangeForSessionAsync(http, config, session, ct).ConfigureAwait(false);
         }
@@ -483,6 +586,9 @@ public sealed class SessionManager
         public string? BaseUrl { get; init; }
         public bool SkipCertificateCheck { get; init; }
         public object? PluginState { get; set; }
+        /// <summary>A person's sign-in: where it is remembered (<see cref="TokenCache"/>), and its tenant.</summary>
+        public string? CacheKey { get; init; }
+        public string? CacheTenant { get; init; }
         public SemaphoreSlim Lock { get; } = new(1, 1);
 
         public SessionInfo ToInfo() => new(Engine, AuthScheme, ExpiresOn, !string.IsNullOrEmpty(RefreshToken), AuthPluginName, BaseUrl, SkipCertificateCheck);
