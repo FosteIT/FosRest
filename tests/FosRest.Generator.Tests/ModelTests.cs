@@ -64,7 +64,7 @@ public class ModelTests
             get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Change" } } } } } }
         """;
 
-    private static async Task<(DraftResult Result, ProductDefinition Product)> Draft(bool models = true, bool outputTypes = false)
+    private static async Task<(DraftResult Result, ProductDefinition Product)> Draft(bool models = true, bool outputTypes = false, PropertyNameStyle propertyNames = PropertyNameStyle.Api)
     {
         var dir = Directory.CreateTempSubdirectory("fosrest-test-").FullName;
         try
@@ -76,6 +76,7 @@ public class ModelTests
             {
                 Name = "TOPdesk",
                 OutputTypes = outputTypes,
+                PropertyNames = propertyNames,
                 Engine = new EngineReference("TOPdesk", new EngineConfig { Name = "TOPdesk", BaseUrl = "https://x.test", ItemsPaths = ["results"] }),
                 Sources =
                 [
@@ -244,6 +245,46 @@ public class ModelTests
         // Fos.TOPdesk.TOPdeskTicketOperations is a client class: PowerShell would complete its members, not the JSON's.
         Assert.Equal("Fos.TOPdesk.TOPdeskTicketOperations#Json", m.OutputTypeName("TOPdeskTicketOperations"));
         Assert.Equal("Fos.TOPdesk.Ticket", m.OutputTypeName("Ticket"));
+    }
+
+    [Fact]
+    public async Task PascalCase_cmdlets_write_the_models_names_and_declare_their_classes()
+    {
+        var (result, product) = await Draft(outputTypes: true, propertyNames: PropertyNameStyle.PascalCase);
+        var m = ModuleModel.Create(product, "Fos.TOPdesk", result.Modules["Fos.TOPdesk"], result.Models["Fos.TOPdesk"]);
+        Assert.True(m.PascalCase);
+        // The classes take the place of type data.
+        Assert.False(m.HasOutputTypes);
+        Assert.DoesNotContain("TypesToProcess", ProjectEmitter.Manifest(m, "0.3.1"));
+
+        var ticket = CmdletEmitter.Resource(m, m.Resources.Single(r => r.Config.Noun == "TOPdeskTicket"));
+        Assert.Contains("[OutputType(typeof(global::Fos.TOPdesk.Objects.Ticket))]", ticket);
+        Assert.Matches(@"base\.WriteGetAsync\(operations\.GetJsonAsync\(this\.Id, [^\n]*base\.CancellationToken\), typeof\(global::Fos\.TOPdesk\.Objects\.Ticket\)\)", ticket);
+        Assert.Matches(@"base\.WriteListAsync\(operations\.ListJsonAsync\([^\n]*base\.CancellationToken\), typeof\(global::Fos\.TOPdesk\.Objects\.Ticket\)\)", ticket);
+        var archive = CmdletEmitter.Operation(m, m.Operations.Single(o => o.CmdletName == "Invoke-FosTOPdeskTicketArchive"));
+        Assert.Contains("[OutputType(typeof(global::Fos.TOPdesk.Objects.TicketsStatus))]", archive);
+        Assert.Contains("base.CancellationToken), typeof(global::Fos.TOPdesk.Objects.TicketsStatus))", archive);
+        // A number has no class, and is written as it is.
+        var count = CmdletEmitter.Resource(m, m.Resources.Single(r => r.Config.Noun == "TOPdeskCount"));
+        Assert.Contains("[OutputType(typeof(PSObject))]", count);
+        Assert.DoesNotContain("typeof(global::", count);
+
+        var objects = ModelEmitter.Objects(m).ReplaceLineEndings("\n");
+        Assert.Contains("namespace Fos.TOPdesk.Objects;", objects);
+        var t = objects[objects.IndexOf("internal sealed class Ticket\n", StringComparison.Ordinal)..];
+        t = t[..t.IndexOf("\n}", StringComparison.Ordinal)];
+        // What the objects hold: Int64, DateTime, arrays (completion steps through those, not lists), PSObject.
+        Assert.Contains("[global::FosRest.Engine.PowerShell.FosRestJson(\"id\")] public string Id { get; set; }", t);
+        Assert.Contains("[global::FosRest.Engine.PowerShell.FosRestJson(\"created\")] public global::System.DateTime Created { get; set; }", t);
+        Assert.Contains("public long Number { get; set; }", t);
+        Assert.Contains("public double Score { get; set; }", t);
+        Assert.Contains("public bool Open { get; set; }", t);
+        Assert.Contains("public global::Fos.TOPdesk.Objects.TicketCaller Caller { get; set; }", t);
+        Assert.Contains("public string[] Tags { get; set; }", t);
+        Assert.Contains("public global::System.Management.Automation.PSObject Labels { get; set; }", t);
+        Assert.Contains("public object Either { get; set; }", t);
+        Assert.Contains("[global::FosRest.Engine.PowerShell.FosRestJson(\"ticket\")] public string TicketValue { get; set; }", t);
+        Assert.Contains("public global::Fos.TOPdesk.Objects.Ticket Parent { get; set; }", t);
     }
 
     [Fact]

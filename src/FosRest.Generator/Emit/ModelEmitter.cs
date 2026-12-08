@@ -50,6 +50,52 @@ internal static class ModelEmitter
         return w.ToString();
     }
 
+    /// <summary>
+    /// The PowerShell module's object classes (<see cref="ModuleModel.PascalCase"/>): a class per model, with the types
+    /// the cmdlets' objects actually hold - Int64, DateTime, arrays, PSObject - for tab completion, which steps through
+    /// arrays but not lists or nullables. Nothing makes one: they describe PSCustomObjects. Internal, so importing the
+    /// module never looks at them; the API's name of each property whose name differs is on it.
+    /// </summary>
+    public static string Objects(ModuleModel m)
+    {
+        var w = new CodeWriter();
+        w.Line(CodeWriter.Header).Line("#nullable disable").Line($"namespace {m.ObjectsNamespace};");
+        var names = m.Models.Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var model in m.Models)
+        {
+            w.Line().Line("// " + Naming.XmlDoc(model.Description is { Length: > 0 } d ? Markdown.OneLine(d) : model.Name).ReplaceLineEndings(" "));
+            w.Open($"internal sealed class {model.Name}");
+            foreach (var p in model.Properties)
+            {
+                var mapOf = p.Type.StartsWith(ModelTypes.MapPrefix + ModelTypes.ModelPrefix, StringComparison.Ordinal) && ModelTypes.ModelName(p.Type[ModelTypes.MapPrefix.Length..]) is { } value && names.Contains(value)
+                    ? $"typeof({m.ObjectClass(value)})" : null;
+                var attribute = p.JsonName == p.Name && mapOf is null ? ""
+                    : $"[global::FosRest.Engine.PowerShell.FosRestJson({Naming.Literal(p.JsonName)}{(mapOf is null ? "" : $", MapOf = {mapOf}")})] ";
+                w.Line($"{attribute}public {PowerShellType(m, p.Type, names)} {p.Name} {{ get; set; }}");
+            }
+            w.Close();
+        }
+        return w.ToString();
+    }
+
+    /// <summary>A <see cref="ModelTypes"/> type as the PowerShell object holds it (<c>PSJson.ToPSObject</c>).</summary>
+    private static string PowerShellType(ModuleModel m, string type, IReadOnlySet<string> models)
+    {
+        if (type.StartsWith(ModelTypes.ListPrefix, StringComparison.Ordinal)) return PowerShellType(m, type[ModelTypes.ListPrefix.Length..], models) + "[]";
+        if (type.StartsWith(ModelTypes.ModelPrefix, StringComparison.Ordinal))
+            return models.Contains(type[ModelTypes.ModelPrefix.Length..]) ? m.ObjectClass(type[ModelTypes.ModelPrefix.Length..]) : "global::System.Management.Automation.PSObject";
+        return type switch
+        {
+            ModelTypes.String => "string",
+            ModelTypes.Int or ModelTypes.Long => "long",
+            ModelTypes.Double => "double",
+            ModelTypes.Bool => "bool",
+            ModelTypes.DateTime => "global::System.DateTime",
+            ModelTypes.Json => "object",
+            _ => "global::System.Management.Automation.PSObject", // an object, or a map: its keys are data
+        };
+    }
+
     /// <summary>A <see cref="ModelTypes"/> type as C#, without the outer <c>?</c>; list and map values are nullable.</summary>
     internal static string CSharpType(ModuleModel m, string type)
     {

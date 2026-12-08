@@ -55,6 +55,7 @@ public static class ModuleGenerator
             Write(Path.Combine(psDir, m.ModuleName + ".psd1"), ProjectEmitter.Manifest(m, engine.Version));
             Write(Path.Combine(psDir, "Engines.cs"), CmdletEmitter.Engines(m));
             if (m.HasOutputTypes) Write(Path.Combine(psDir, m.TypesFile), TypesEmitter.Types(m));
+            if (m.PascalCase) Write(Path.Combine(psDir, "Objects.cs"), ModelEmitter.Objects(m));
             foreach (var r in m.Resources)
             {
                 var area = SafeArea(r.Config.Area);

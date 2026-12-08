@@ -19,17 +19,20 @@ public abstract class FosRestResourceCmdlet : AsyncPSCmdlet
     /// <summary>A hashtable, PSCustomObject or array parameter as JSON.</summary>
     protected JsonNode? ToJson(object? value) => PSJson.ToJsonNode(value);
 
-    /// <summary>Writes a response body: an array item by item, anything else as one object, an empty body not at all.</summary>
-    protected void WriteResult(JsonNode? result)
+    /// <summary>
+    /// Writes a response body: an array item by item, anything else as one object, an empty body not at all - as the
+    /// module's object class <paramref name="shape"/> when it has one (<see cref="PSJson.ToPSObject(JsonNode?, Type?)"/>).
+    /// </summary>
+    protected void WriteResult(JsonNode? result, Type? shape = null)
     {
         if (result is null) return;
         if (result is JsonArray array)
         {
-            foreach (var item in array) WriteObject(PSJson.ToPSObject(item));
+            foreach (var item in array) WriteObject(PSJson.ToPSObject(item, shape));
         }
         else
         {
-            WriteObject(PSJson.ToPSObject(result));
+            WriteObject(PSJson.ToPSObject(result, shape));
         }
     }
 
@@ -66,10 +69,10 @@ public abstract class FosRestGetCmdlet : FosRestResourceCmdlet
         : NullIfEmpty(new ODataQuery { Select = Select, Expand = Expand, Filter = Filter, Top = PageSize > 0 ? PageSize : null, OrderBy = OrderBy });
 
     /// <summary>Writes every item of a list, page by page; a failure is a warning.</summary>
-    protected Task WriteListAsync(IAsyncEnumerable<JsonNode?> items) => WarnOnFailureAsync(() => WriteItemsAsync(items));
+    protected Task WriteListAsync(IAsyncEnumerable<JsonNode?> items, Type? shape = null) => WarnOnFailureAsync(() => WriteItemsAsync(items, shape));
 
     /// <summary>Writes a single resource; a failure is a warning.</summary>
-    protected Task WriteGetAsync(Task<JsonNode?> item) => WarnOnFailureAsync(async () => WriteResult(await item));
+    protected Task WriteGetAsync(Task<JsonNode?> item, Type? shape = null) => WarnOnFailureAsync(async () => WriteResult(await item, shape));
 
     private static ODataQuery? NullIfEmpty(ODataQuery q) =>
         q.Select is null && q.Expand is null && q.Filter is null && q.Top is null && q.OrderBy is null ? null : q;
@@ -93,7 +96,7 @@ public abstract class FosRestListCmdlet : FosRestResourceCmdlet
         ? null
         : new ODataQuery { Select = Select, Expand = Expand, Filter = Filter, Top = PageSize > 0 ? PageSize : null, OrderBy = OrderBy };
 
-    protected Task WriteListAsync(IAsyncEnumerable<JsonNode?> items) => WarnOnFailureAsync(() => WriteItemsAsync(items));
+    protected Task WriteListAsync(IAsyncEnumerable<JsonNode?> items, Type? shape = null) => WarnOnFailureAsync(() => WriteItemsAsync(items, shape));
 }
 
 /// <summary>
@@ -105,22 +108,22 @@ public abstract class FosRestQueryGetCmdlet : FosRestResourceCmdlet
     protected bool IsGetMode => ParameterSetName == "Get";
 
     /// <summary>Writes every item of a list, page by page; a failure is a warning.</summary>
-    protected Task WriteListAsync(IAsyncEnumerable<JsonNode?> items) => WarnOnFailureAsync(() => WriteItemsAsync(items));
+    protected Task WriteListAsync(IAsyncEnumerable<JsonNode?> items, Type? shape = null) => WarnOnFailureAsync(() => WriteItemsAsync(items, shape));
 
     /// <summary>Writes a single resource; a failure is a warning.</summary>
-    protected Task WriteGetAsync(Task<JsonNode?> item) => WarnOnFailureAsync(async () => WriteResult(await item));
+    protected Task WriteGetAsync(Task<JsonNode?> item, Type? shape = null) => WarnOnFailureAsync(async () => WriteResult(await item, shape));
 }
 
 /// <summary>A generated list-only <c>Get-</c> cmdlet whose query parameters are the ones the API declares.</summary>
 public abstract class FosRestQueryListCmdlet : FosRestResourceCmdlet
 {
-    protected Task WriteListAsync(IAsyncEnumerable<JsonNode?> items) => WarnOnFailureAsync(() => WriteItemsAsync(items));
+    protected Task WriteListAsync(IAsyncEnumerable<JsonNode?> items, Type? shape = null) => WarnOnFailureAsync(() => WriteItemsAsync(items, shape));
 }
 
 /// <summary>A generated <c>New-</c> or <c>Set-</c> cmdlet. A failure is a terminating error.</summary>
 public abstract class FosRestWriteCmdlet : FosRestResourceCmdlet
 {
-    protected async Task WriteResultAsync(Task<JsonNode?> result) => WriteResult(await result);
+    protected async Task WriteResultAsync(Task<JsonNode?> result, Type? shape = null) => WriteResult(await result, shape);
 }
 
 /// <summary>
@@ -129,7 +132,7 @@ public abstract class FosRestWriteCmdlet : FosRestResourceCmdlet
 /// </summary>
 public abstract class FosRestOperationCmdlet : FosRestResourceCmdlet
 {
-    protected async Task WriteResultAsync(Task<JsonNode?> result) => WriteResult(await result);
+    protected async Task WriteResultAsync(Task<JsonNode?> result, Type? shape = null) => WriteResult(await result, shape);
 
     /// <summary>-Body as JSON: a string is taken as JSON text (or, if it isn't any, as a JSON string); anything else is converted.</summary>
     protected JsonNode? ToJsonBody(object? value)

@@ -135,6 +135,67 @@ public class ModuleTests(ApiFixture api) : IClassFixture<ApiFixture>
     }
 
     [Fact]
+    public void Object_classes_rename_both_ways_and_complete()
+    {
+        // As a module generated with "propertyNames": "PascalCase" has them: internal, never made, only read.
+        var ns = Unique("Shapes");
+        var result = Run($$"""
+            Add-Type -ReferencedAssemblies ([FosRest.Engine.PowerShell.PSJson].Assembly.Location), ([psobject].Assembly.Location) -TypeDefinition @'
+            using FosRest.Engine.PowerShell;
+            namespace {{ns}} {
+              internal sealed class Zone {
+                [FosRestJson("zone_id")] public string ZoneId { get; set; }
+                [FosRestJson("created_on")] public System.DateTime CreatedOn { get; set; }
+                [FosRestJson("meta")] public Rule Meta { get; set; }
+                [FosRestJson("rules")] public Rule[] Rules { get; set; }
+                [FosRestJson("by_name", MapOf = typeof(Rule))] public System.Management.Automation.PSObject ByName { get; set; }
+                [FosRestJson("tags")] public System.Management.Automation.PSObject Tags { get; set; }
+              }
+              internal sealed class Rule { [FosRestJson("source-ip")] public string SourceIp { get; set; } }
+              public static class Types { public static System.Type Zone => typeof(Zone); }
+              [System.Management.Automation.Cmdlet("Get", "{{ns}}")] [System.Management.Automation.OutputType(typeof(Zone))]
+              public sealed class GetZoneCommand : System.Management.Automation.PSCmdlet { }
+            }
+            '@
+            $zoneType = [{{ns}}.Types]::Zone
+            $json = '{"zone_id":"z1","created_on":"2024-01-02T03:04:05Z","meta":{"source-ip":"1.1.1.1"},"rules":[{"source-ip":"2.2.2.2"}],"by_name":{"web_1":{"source-ip":"3.3.3.3"} },"tags":{"cost_center":"x"},"new_field":5,"ZONE_ID":"dropped"}'
+            $zone = [FosRest.Engine.PowerShell.PSJson]::ToPSObject([System.Text.Json.Nodes.JsonNode]::Parse($json), $zoneType)
+            $zone.PSObject.Properties.Name -join ','
+            $zone.PSObject.TypeNames[0]
+            $zone.CreatedOn.GetType().Name
+            $zone.Meta.SourceIp
+            $zone.Rules[0].SourceIp
+            $zone.ByName.web_1.SourceIp
+            $zone.Tags.cost_center
+            $zone.new_field
+
+            $back = [FosRest.Engine.PowerShell.PSJson]::ToJsonNode($zone)
+            @($back.AsObject().GetEnumerator() | ForEach-Object Key) -join ','
+            $back['meta'].ToJsonString()
+            $back['rules'].ToJsonString()
+            $back['by_name'].ToJsonString()
+            [FosRest.Engine.PowerShell.PSJson]::ToJsonNode(($zone | Select-Object ZoneId)).ToJsonString()
+            [FosRest.Engine.PowerShell.PSJson]::ToJsonNode(@{ ZoneId = 'z3' }).ToJsonString()
+
+            # Tab completion reads the class a cmdlet declares, internal as it is.
+            Import-Module -Assembly $zoneType.Assembly
+            foreach ($line in '(Get-{{ns}}).Cr', '(Get-{{ns}}).Meta.So', '(Get-{{ns}}).Rules.So', '(Get-{{ns}}).CreatedOn.AddD') {
+                (TabExpansion2 -inputScript $line -cursorColumn $line.Length).CompletionMatches[0].CompletionText
+            }
+            """);
+        Assert.Equal(
+            [
+                "ZoneId,CreatedOn,Meta,Rules,ByName,Tags,new_field", $"{ns}.Zone", "DateTime", "1.1.1.1", "2.2.2.2", "3.3.3.3", "x", 5L,
+                "zone_id,created_on,meta,rules,by_name,tags,new_field", """{"source-ip":"1.1.1.1"}""", """[{"source-ip":"2.2.2.2"}]""",
+                // Select-Object makes a new object, of no class (Selected.System.Management.Automation.PSCustomObject),
+                // and a hashtable has none: both go with the names they have.
+                """{"web_1":{"source-ip":"3.3.3.3"}}""", """{"ZoneId":"z1"}""", """{"ZoneId":"z3"}""",
+                "CreatedOn", "SourceIp", "SourceIp", "AddDays(",
+            ],
+            result.Output.Select(o => o.BaseObject));
+    }
+
+    [Fact]
     public void Failed_get_warns_and_failed_post_throws()
     {
         var name = Unique("Err");

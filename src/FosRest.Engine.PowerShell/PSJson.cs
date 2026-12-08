@@ -18,24 +18,47 @@ public static partial class PSJson
     /// <summary>Turn ISO 8601 date-time strings into DateTime, as <c>Invoke-RestMethod</c> does. Default true.</summary>
     public static bool ConvertDates { get; set; } = true;
 
-    public static object? ToPSObject(JsonNode? node) => node switch
+    public static object? ToPSObject(JsonNode? node) => ToPSObject(node, null);
+
+    /// <summary>
+    /// As <see cref="ToPSObject(JsonNode?)"/>, as a generated module's object class (<paramref name="shape"/>) describes it:
+    /// the properties it knows take its names (<c>created_on</c> is <c>CreatedOn</c>), nested objects and array items
+    /// their own class's, and each object its class's type name. What the class doesn't know keeps the API's name.
+    /// </summary>
+    public static object? ToPSObject(JsonNode? node, Type? shape) => node switch
     {
         null => null,
-        JsonObject obj => ToPSCustomObject(obj),
-        JsonArray array => array.Select(ToPSObject).ToArray(),
+        JsonObject obj => ToPSCustomObject(obj, shape is null ? null : ObjectShape.For(shape)),
+        JsonArray array => array.Select(item => ToPSObject(item, shape)).ToArray(),
         JsonValue value => ToScalar(value),
         _ => node.ToJsonString(),
     };
 
-    private static PSObject ToPSCustomObject(JsonObject obj)
+    private static PSObject ToPSCustomObject(JsonObject obj, ObjectShape? shape)
     {
         var result = new PSObject();
         foreach (var (name, value) in obj)
         {
+            var member = shape?.FromJson(name);
+            var converted = member?.MapOf is { } mapOf && value is JsonObject map ? ToMap(map, mapOf)
+                : ToPSObject(value, member?.Nested);
+            var propertyName = member?.Name ?? name;
             // PowerShell property names are case-insensitive; a JSON object with "id" and "Id" keeps the first.
-            if (result.Properties[name] is null) result.Properties.Add(new PSNoteProperty(name, ToPSObject(value)));
+            if (result.Properties[propertyName] is null) result.Properties.Add(new PSNoteProperty(propertyName, converted));
         }
+        if (shape is not null) result.TypeNames.Insert(0, shape.TypeName);
         HideAnnotations(result);
+        return result;
+    }
+
+    /// <summary>A map: its keys as sent - they are data - and each value as <paramref name="valueShape"/>.</summary>
+    private static PSObject ToMap(JsonObject map, Type valueShape)
+    {
+        var result = new PSObject();
+        foreach (var (key, value) in map)
+        {
+            if (result.Properties[key] is null) result.Properties.Add(new PSNoteProperty(key, ToPSObject(value, valueShape)));
+        }
         return result;
     }
 
@@ -137,16 +160,18 @@ public static partial class PSJson
         }
     }
 
+    /// <summary>An object's properties as JSON - under the API's names when a cmdlet wrote it as a class with names of its own.</summary>
     private static JsonObject FromProperties(PSObject pso, int depth)
     {
         var obj = new JsonObject();
+        var shape = pso.BaseObject is PSCustomObject ? ObjectShape.Of(pso.TypeNames) : null;
         foreach (var property in pso.Properties)
         {
             if (property.MemberType is not (PSMemberTypes.NoteProperty or PSMemberTypes.Property or PSMemberTypes.AliasProperty or PSMemberTypes.ScriptProperty)) continue;
             object? propertyValue;
             try { propertyValue = property.Value; }
             catch (GetValueException) { continue; }
-            obj[property.Name] = ToJsonNode(propertyValue, depth + 1);
+            obj[shape?.ToJson(property.Name) ?? property.Name] = ToJsonNode(propertyValue, depth + 1);
         }
         return obj;
     }

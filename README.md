@@ -78,7 +78,14 @@ Changes from the PowerShell engine:
   names, each declaring its type. Tab completion then works before anything runs:
   `(Get-FosTOPdeskIncident | Select -First 1).operator.<Tab>` offers `id`, `name`, `status`; `.callDate.<Tab>` a
   DateTime's members. The objects are untouched - no type name on them - and `Get-Help` shows the type. TOPdesk's 2,300
-  properties add about 40 ms to `Import-Module`.
+  properties add about 40 ms to `Import-Module`; the cost grows with the number of models (Cloudflare's 6,000: 0.8 s).
+- PascalCase names: with `"propertyNames": "PascalCase"` on the product (and models), the cmdlets' objects take the
+  models' names - `created_on` is `CreatedOn`, `source-ip` `SourceIp` - and each model is an internal class of the module
+  (`Fos.Cloudflare.Objects.ZonesZone`) that `[OutputType]` names, so completion works with nothing loaded on import (no
+  `Types.ps1xml`). The objects stay PSCustomObjects built from the JSON, so nothing fails on an answer the spec gets
+  wrong; a property the spec doesn't describe keeps the API's name. Objects a cmdlet wrote go back under the API's names
+  (`-Body`, hashtable parameters); hashtables, `Select-Object -Property` results and `ConvertTo-Json` use the names they
+  have. Filters and other query values still take the API's names.
 - ASP.NET Core and other hosts: `FosRest.Extensions.DependencyInjection` gives every generated client named connections -
   one host and account each, so one app can serve one TOPdesk or a TOPdesk per customer:
 

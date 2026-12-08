@@ -36,6 +36,15 @@ public sealed class ProductDefinition
     public bool OutputTypes { get; init; }
 
     /// <summary>
+    /// The names the cmdlets' objects have: <c>Api</c> (the default), as the API sends them; or <c>PascalCase</c>, the
+    /// typed models' (<see cref="SourceDefinition.Models"/>) - <c>created_on</c> is <c>CreatedOn</c>, <c>source-ip</c>
+    /// <c>SourceIp</c>. Each cmdlet then declares its model as a class of the module, so tab completion knows every
+    /// property with nothing to load on import; a property the spec doesn't describe keeps the API's name, and objects
+    /// sent back (<c>-Body</c>, a hashtable parameter) go under the API's names again.
+    /// </summary>
+    public PropertyNameStyle PropertyNames { get; init; }
+
+    /// <summary>
     /// The engine: a registered engine's name (one of FosRest.Engine's built-ins, e.g. <c>Graph</c>), or a full engine
     /// definition, which generated modules register on import.
     /// </summary>
@@ -65,6 +74,15 @@ public sealed class ProductDefinition
     public static ProductDefinition Load(string path) =>
         JsonSerializer.Deserialize<ProductDefinition>(File.ReadAllText(path), JsonOptions)
         ?? throw new InvalidDataException($"'{path}' is empty.");
+}
+
+/// <summary>The names of the properties cmdlets write (<see cref="ProductDefinition.PropertyNames"/>).</summary>
+public enum PropertyNameStyle
+{
+    /// <summary>As the API sends them.</summary>
+    Api,
+    /// <summary>The typed models' C# names, with each model a class of the module for tab completion.</summary>
+    PascalCase,
 }
 
 /// <summary>Where resources come from, and how they are named and grouped into modules.</summary>

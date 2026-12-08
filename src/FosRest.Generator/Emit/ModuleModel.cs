@@ -36,8 +36,37 @@ public sealed class ModuleModel
     /// <summary>Models used as a list result (<c>list:model:X</c>), which need a <c>List&lt;X&gt;</c> type info of their own.</summary>
     public IReadOnlySet<string> ListResults { get; private init; } = new HashSet<string>();
 
-    /// <summary>Whether the module declares its output types (<see cref="ProductDefinition.OutputTypes"/>), which takes models.</summary>
-    public bool HasOutputTypes => Product.OutputTypes && Models.Count > 0;
+    /// <summary>
+    /// Whether the module declares its output types as type data (<see cref="ProductDefinition.OutputTypes"/>), which takes
+    /// models - and isn't needed when its objects are the models' classes (<see cref="PascalCase"/>).
+    /// </summary>
+    public bool HasOutputTypes => Product.OutputTypes && Models.Count > 0 && !PascalCase;
+
+    /// <summary>
+    /// Whether the cmdlets write their objects with the models' names, as classes of the module
+    /// (<see cref="ProductDefinition.PropertyNames"/>): <c>Fos.Cloudflare.Objects.Zone</c>, in <see cref="ObjectsNamespace"/>.
+    /// </summary>
+    public bool PascalCase => Product.PropertyNames == PropertyNameStyle.PascalCase && Models.Count > 0;
+
+    /// <summary>
+    /// The namespace of the module's object classes: never one the cmdlets' code sits in (<c>Fos.Cloudflare</c> holds the
+    /// client), where a model named <c>Parameter</c> would stand for <c>[Parameter]</c>.
+    /// </summary>
+    public string ObjectsNamespace => ModuleName + ".Objects";
+
+    /// <summary>The object class a cmdlet writes for a client method (<see cref="Result"/>'s keys), or null for none.</summary>
+    public string? ObjectClass(ResourceConfig config, string key) =>
+        PascalCase && config.Models?.GetValueOrDefault(key) is { } type && ModelTypes.ModelName(type) is { } name && _modelNames.Contains(name)
+            ? ObjectClass(name) : null;
+
+    public string ObjectClass(string model) => $"global::{ObjectsNamespace}.{model}";
+
+    /// <summary>The <c>[OutputType]</c> argument for a client method's result: its object class, its type data name, or null.</summary>
+    public string? OutputTypeArgument(ResourceConfig config, string key) =>
+        ObjectClass(config, key) is { } cls ? $"typeof({cls})" : OutputType(config, key) is { } name ? Naming.Literal(name) : null;
+
+    /// <summary>The object class argument a cmdlet's write takes (<c>, typeof(...)</c>), or nothing.</summary>
+    public string ShapeArgument(ResourceConfig config, string key) => ObjectClass(config, key) is { } cls ? $", typeof({cls})" : "";
     /// <summary>The type data file beside the manifest: <c>Fos.TOPdesk.Types.ps1xml</c>.</summary>
     public string TypesFile => ModuleName + ".Types.ps1xml";
 
