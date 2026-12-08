@@ -52,7 +52,7 @@ public static class ModuleGenerator
             Write(Path.Combine(clientDir, m.ClientProject + ".csproj"), ProjectEmitter.ClientProject(m));
             Write(Path.Combine(clientDir, m.ClientClass + ".cs"), ClientEmitter.Client(m));
             Write(Path.Combine(psDir, m.PowerShellAssembly + ".csproj"), ProjectEmitter.PowerShellProject(m));
-            Write(Path.Combine(psDir, m.ModuleName + ".psd1"), ProjectEmitter.Manifest(m));
+            Write(Path.Combine(psDir, m.ModuleName + ".psd1"), ProjectEmitter.Manifest(m, engine.Version));
             Write(Path.Combine(psDir, "Engines.cs"), CmdletEmitter.Engines(m));
             foreach (var r in m.Resources)
             {

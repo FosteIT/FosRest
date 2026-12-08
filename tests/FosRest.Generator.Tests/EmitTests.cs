@@ -45,6 +45,13 @@ public class EmitTests
     }
 
     [Fact]
+    public void Manifests_require_at_least_the_engine_they_were_built_against()
+    {
+        var m = ModuleModel.Create(Product, "Fos.Graph", [Config()]);
+        Assert.Contains("RequiredModules      = @(@{ ModuleName = 'FosRest.Engine'; ModuleVersion = '0.3.1' })", ProjectEmitter.Manifest(m, "0.3.1-beta.2"));
+    }
+
+    [Fact]
     public void Microsoft_engines_connect_with_the_entra_parameter_sets()
     {
         var graph = ModuleModel.Create(Product, "Fos.Graph", [Config()]);
