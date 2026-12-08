@@ -28,6 +28,14 @@ public sealed class ProductDefinition
     public string PackagePrefix { get; init; } = "Fos";
 
     /// <summary>
+    /// Cmdlets declare the shape of what they write, from the typed models (<see cref="SourceDefinition.Models"/>): each
+    /// model is a PowerShell type of its JSON property names (<c>Fos.TOPdesk.Incident</c>, in the module's
+    /// <c>Types.ps1xml</c>) and each cmdlet's <c>[OutputType]</c> names it, so tab completion offers
+    /// <c>(Get-FosTOPdeskIncident).operator.name</c> before anything runs. The objects themselves stay as they were.
+    /// </summary>
+    public bool OutputTypes { get; init; }
+
+    /// <summary>
     /// The engine: a registered engine's name (one of FosRest.Engine's built-ins, e.g. <c>Graph</c>), or a full engine
     /// definition, which generated modules register on import.
     /// </summary>

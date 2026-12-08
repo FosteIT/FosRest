@@ -37,7 +37,8 @@ internal static partial class CmdletEmitter
             {
                 case "Get" when r.SpecQuery && r.IsListOnly:
                     Help(w, m, r, verb, noun);
-                    w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)})]").Line("[OutputType(typeof(PSObject))]");
+                    w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)})]");
+                    OutputType(w, m, c, ("List", null));
                     w.Open($"public sealed class {cls} : FosRestQueryListCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
                     PathParameters(w, r.ListParams, null, r);
@@ -52,7 +53,8 @@ internal static partial class CmdletEmitter
                 case "Get" when r.SpecQuery:
                 {
                     Help(w, m, r, verb, noun);
-                    w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)}, DefaultParameterSetName = \"List\")]").Line("[OutputType(typeof(PSObject))]");
+                    w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)}, DefaultParameterSetName = \"List\")]");
+                    OutputType(w, m, c, ("List", "List"), ("Get", "Get"));
                     w.Open($"public sealed class {cls} : FosRestQueryGetCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
                     PathParameters(w, r.ListParams, null, r);
@@ -77,7 +79,8 @@ internal static partial class CmdletEmitter
 
                 case "Get" when r.IsListOnly:
                     Help(w, m, r, verb, noun);
-                    w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)})]").Line("[OutputType(typeof(PSObject))]");
+                    w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)})]");
+                    OutputType(w, m, c, ("List", null));
                     w.Open($"public sealed class {cls} : FosRestListCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
                     PathParameters(w, r.ListParams, null, r);
@@ -87,7 +90,8 @@ internal static partial class CmdletEmitter
 
                 case "Get":
                     Help(w, m, r, verb, noun);
-                    w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)}, DefaultParameterSetName = \"List\")]").Line("[OutputType(typeof(PSObject))]");
+                    w.Line($"[Cmdlet(VerbsCommon.Get, {Naming.Literal(noun)}, DefaultParameterSetName = \"List\")]");
+                    OutputType(w, m, c, ("List", "List"), ("Get", "Get"));
                     w.Open($"public sealed class {cls} : FosRestGetCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
                     PathParameters(w, r.ListParams, null, r);
@@ -106,7 +110,7 @@ internal static partial class CmdletEmitter
                     var pathParams = isNew ? r.CreateParams : r.ItemParams;
                     var props = isNew ? r.NewProperties : r.SetProperties;
                     Help(w, m, r, verb, noun);
-                    w.Line($"[Cmdlet({(isNew ? "VerbsCommon.New" : "VerbsCommon.Set")}, {Naming.Literal(noun)}, SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.Medium)]").Line("[OutputType(typeof(PSObject))]");
+                    w.Line($"[Cmdlet({(isNew ? "VerbsCommon.New" : "VerbsCommon.Set")}, {Naming.Literal(noun)}, SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.Medium)]"); OutputType(w, m, c, (verb, null));
                     w.Open($"public sealed class {cls} : FosRestWriteCmdlet");
                     w.Line($"public {cls}() => base.APIVersion = {defaultVersion};");
                     PathParameters(w, pathParams, null, r);
@@ -151,6 +155,19 @@ internal static partial class CmdletEmitter
     }
 
     /// <summary>
+    /// The cmdlet's <c>[OutputType]</c>: the model's PowerShell type each client method answers with
+    /// (<see cref="ModuleModel.OutputType"/>), else PSObject - one attribute when every parameter set writes the same.
+    /// </summary>
+    private static void OutputType(CodeWriter w, ModuleModel m, ResourceConfig c, params (string Key, string? Set)[] results)
+    {
+        var types = results.Select(r => (Type: m.OutputType(c, r.Key), r.Set)).ToList();
+        static string Attribute(string? type, string? set) =>
+            $"[OutputType({(type is null ? "typeof(PSObject)" : Naming.Literal(type))}{(set is null ? "" : $", ParameterSetName = new[] {{ {Naming.Literal(set)} }}")})]";
+        if (types.All(t => t.Type == types[0].Type)) w.Line(Attribute(types[0].Type, null));
+        else foreach (var (type, set) in types) w.Line(Attribute(type, set));
+    }
+
+    /// <summary>
     /// An operation cmdlet: its path parameters (mandatory), query parameters, and body - a parameter per property sent
     /// only when given, -Body, or file paths and form fields. -WhatIf and -Confirm name the request; a DELETE (or a
     /// Remove) asks by default.
@@ -166,7 +183,7 @@ internal static partial class CmdletEmitter
 
         OperationHelp(w, m, o);
         var impact = op.Method == "DELETE" || op.Verb == "Remove" ? "High" : "Medium";
-        w.Line($"[Cmdlet({Naming.Literal(op.Verb)}, {Naming.Literal(o.Noun)}, SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.{impact})]").Line("[OutputType(typeof(PSObject))]");
+        w.Line($"[Cmdlet({Naming.Literal(op.Verb)}, {Naming.Literal(o.Noun)}, SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.{impact})]"); OutputType(w, m, c, ("Operation", null));
         w.Open($"public sealed class {o.CommandClass} : FosRestOperationCmdlet");
         w.Line($"public {o.CommandClass}() => base.APIVersion = {Naming.Literal(string.IsNullOrEmpty(c.ApiVersion) ? null : c.ApiVersion)};");
         foreach (var name in o.PathParams)

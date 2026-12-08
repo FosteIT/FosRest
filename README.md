@@ -73,6 +73,12 @@ Changes from the PowerShell engine:
   a string was promised. An answer that still doesn't fit is a `FosRestException` naming the model and the JSON path.
   The models are a reviewable file of their own (`ResourceConfig/Models/<Module>.json`); serialization is source-generated,
   so trimmed and AOT apps work. Cmdlets are unaffected - they show the JSON as PowerShell objects.
+- Output types: with `"outputTypes": true` on the product (and models), each cmdlet's `[OutputType]` names its model as a
+  PowerShell type - `Fos.TOPdesk.Incident`, in the module's `Types.ps1xml` - whose members are the JSON's own property
+  names, each declaring its type. Tab completion then works before anything runs:
+  `(Get-FosTOPdeskIncident | Select -First 1).operator.<Tab>` offers `id`, `name`, `status`; `.callDate.<Tab>` a
+  DateTime's members. The objects are untouched - no type name on them - and `Get-Help` shows the type. TOPdesk's 2,300
+  properties add about 40 ms to `Import-Module`.
 - ASP.NET Core and other hosts: `FosRest.Extensions.DependencyInjection` gives every generated client named connections -
   one host and account each, so one app can serve one TOPdesk or a TOPdesk per customer:
 

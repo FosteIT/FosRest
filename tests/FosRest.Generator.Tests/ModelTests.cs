@@ -64,7 +64,7 @@ public class ModelTests
             get: { responses: { "200": { content: { application/json: { schema: { $ref: "#/components/schemas/Change" } } } } } }
         """;
 
-    private static async Task<(DraftResult Result, ProductDefinition Product)> Draft(bool models = true)
+    private static async Task<(DraftResult Result, ProductDefinition Product)> Draft(bool models = true, bool outputTypes = false)
     {
         var dir = Directory.CreateTempSubdirectory("fosrest-test-").FullName;
         try
@@ -75,6 +75,7 @@ public class ModelTests
             var product = new ProductDefinition
             {
                 Name = "TOPdesk",
+                OutputTypes = outputTypes,
                 Engine = new EngineReference("TOPdesk", new EngineConfig { Name = "TOPdesk", BaseUrl = "https://x.test", ItemsPaths = ["results"] }),
                 Sources =
                 [
@@ -193,6 +194,56 @@ public class ModelTests
         var client = ClientEmitter.Resource(m, m.Resources.Single(r => r.Config.Noun == "TOPdeskTicket"));
         Assert.Contains("public Task<JsonNode?> GetAsync(", client);
         Assert.DoesNotContain("GetJsonAsync", client);
+    }
+
+    [Fact]
+    public async Task Cmdlets_declare_the_models_they_write_as_powershell_types_of_json_names()
+    {
+        var (result, product) = await Draft(outputTypes: true);
+        var m = ModuleModel.Create(product, "Fos.TOPdesk", result.Modules["Fos.TOPdesk"], result.Models["Fos.TOPdesk"]);
+        Assert.True(m.HasOutputTypes);
+        string Cmdlets(string noun) => CmdletEmitter.Resource(m, m.Resources.Single(r => r.Config.Noun == noun));
+
+        // List and get write the same model: one attribute.
+        var ticket = Cmdlets("TOPdeskTicket");
+        Assert.Contains("[OutputType(\"Fos.TOPdesk.Ticket\")]", ticket);
+        Assert.DoesNotContain("typeof(PSObject)", ticket);
+        Assert.Contains("[OutputType(\"Fos.TOPdesk.Person\")]", Cmdlets("TOPdeskTicketWatcher"));
+        Assert.Contains("[OutputType(\"Fos.TOPdesk.TicketsStatus\")]", CmdletEmitter.Operation(m, m.Operations.Single(o => o.CmdletName == "Invoke-FosTOPdeskTicketArchive")));
+        // A number has no model.
+        Assert.Contains("[OutputType(typeof(PSObject))]", Cmdlets("TOPdeskCount"));
+        Assert.Contains("TypesToProcess       = @('Fos.TOPdesk.Types.ps1xml')", ProjectEmitter.Manifest(m, "0.3.1"));
+
+        var types = System.Xml.Linq.XDocument.Parse(TypesEmitter.Types(m)).Root!.Elements("Type")
+            .ToDictionary(t => (string)t.Element("Name")!, t => t.Element("Members")!.Elements("ScriptProperty").ToDictionary(p => (string)p.Element("Name")!, p => (string)p.Element("GetScriptBlock")!));
+        var t = types["Fos.TOPdesk.Ticket"];
+        // The JSON's names, not the C# ones (ticket, not TicketValue); "Open" was dropped beside "open" as on the model.
+        Assert.Equal(["id", "created", "number", "count", "score", "open", "caller", "tags", "labels", "extra", "either", "ticket", "person", "status", "parent"], t.Keys);
+        Assert.Equal("[OutputType([string])] param()", t["id"]);
+        Assert.Equal("[OutputType([datetime])] param()", t["created"]);
+        Assert.Equal("[OutputType([long])] param()", t["number"]);
+        Assert.Equal("[OutputType([double])] param()", t["score"]);
+        Assert.Equal("[OutputType([bool])] param()", t["open"]);
+        Assert.Equal("[OutputType('Fos.TOPdesk.TicketCaller')] param()", t["caller"]);
+        Assert.Equal("[OutputType([string])] param()", t["tags"]); // a list completes as its items
+        Assert.Equal("param()", t["labels"]);
+        Assert.Equal("param()", t["either"]);
+        Assert.Equal("[OutputType('Fos.TOPdesk.Ticket')] param()", t["parent"]);
+        Assert.Equal(["name"], types["Fos.TOPdesk.TicketCaller"].Keys);
+    }
+
+    [Fact]
+    public async Task Output_types_are_opt_in_and_never_name_a_client_class()
+    {
+        var (result, product) = await Draft();
+        var m = ModuleModel.Create(product, "Fos.TOPdesk", result.Modules["Fos.TOPdesk"], result.Models["Fos.TOPdesk"]);
+        Assert.False(m.HasOutputTypes);
+        Assert.DoesNotContain("OutputType(\"", CmdletEmitter.Resource(m, m.Resources.Single(r => r.Config.Noun == "TOPdeskTicket")));
+        Assert.DoesNotContain("TypesToProcess", ProjectEmitter.Manifest(m, "0.3.1"));
+
+        // Fos.TOPdesk.TOPdeskTicketOperations is a client class: PowerShell would complete its members, not the JSON's.
+        Assert.Equal("Fos.TOPdesk.TOPdeskTicketOperations#Json", m.OutputTypeName("TOPdeskTicketOperations"));
+        Assert.Equal("Fos.TOPdesk.Ticket", m.OutputTypeName("Ticket"));
     }
 
     [Fact]

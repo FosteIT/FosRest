@@ -36,6 +36,25 @@ public sealed class ModuleModel
     /// <summary>Models used as a list result (<c>list:model:X</c>), which need a <c>List&lt;X&gt;</c> type info of their own.</summary>
     public IReadOnlySet<string> ListResults { get; private init; } = new HashSet<string>();
 
+    /// <summary>Whether the module declares its output types (<see cref="ProductDefinition.OutputTypes"/>), which takes models.</summary>
+    public bool HasOutputTypes => Product.OutputTypes && Models.Count > 0;
+    /// <summary>The type data file beside the manifest: <c>Fos.TOPdesk.Types.ps1xml</c>.</summary>
+    public string TypesFile => ModuleName + ".Types.ps1xml";
+
+    /// <summary>
+    /// A model's PowerShell type name: <c>Fos.TOPdesk.Incident</c>. Never a .NET type's full name - PowerShell would complete
+    /// that type's members instead - so a model named like a client class gets <c>#Json</c> after it.
+    /// </summary>
+    public string OutputTypeName(string model) =>
+        ModuleName + "." + model + (string.Equals(ModuleName, ClientNamespace, StringComparison.Ordinal) && _clientTypeNames.Contains(model) ? "#Json" : "");
+
+    /// <summary>The PowerShell type a cmdlet writes for a client method (<see cref="Result"/>'s keys), or null for none declared.</summary>
+    public string? OutputType(ResourceConfig config, string key) =>
+        HasOutputTypes && config.Models?.GetValueOrDefault(key) is { } type && ModelTypes.ModelName(type) is { } name && _modelNames.Contains(name)
+            ? OutputTypeName(name) : null;
+
+    private readonly HashSet<string> _clientTypeNames = new(StringComparer.Ordinal);
+
     /// <summary>
     /// The typed result of a client method (<see cref="ResourceConfig.Models"/> key: List, Get, New, Set, Operation), or null
     /// when it returns JSON alone. A typed method's JSON twin is named <c>...JsonAsync</c>.
@@ -144,6 +163,11 @@ public sealed class ModuleModel
                 .Select(t => ModelTypes.ModelName(t)!).ToHashSet(StringComparer.Ordinal),
         };
         model._modelNames.UnionWith(model.Models.Select(x => x.Name));
+        // The classes in the client's own namespace (not its Models one), which a model's type name must not be.
+        model._clientTypeNames.UnionWith(new[] { model.ClientClass, model.OperationsClass }
+            .Concat(resources.SelectMany(r => new[] { r.OperationsClass, r.BodyClass, r.ListQueryClass, r.GetQueryClass }))
+            .Concat(operations.SelectMany(o => new[] { o.BodyClass, o.QueryClass }))
+            .OfType<string>());
         model.Warnings.AddRange(warnings);
         foreach (var missing in configs.SelectMany(c => (IEnumerable<string>?)c.Models?.Values ?? []).Select(ModelTypes.ModelName).OfType<string>().Distinct().Where(n => !model._modelNames.Contains(n)))
             model.Warnings.Add($"{moduleName}: model '{missing}' isn't in the module's models; its methods return JSON.");
