@@ -123,6 +123,18 @@ public class ModuleTests(ApiFixture api) : IClassFixture<ApiFixture>
     }
 
     [Fact]
+    public void OData_annotations_stay_on_the_object_but_out_of_the_table()
+    {
+        var result = Run("""
+            $o = [FosRest.Engine.PowerShell.PSJson]::ToPSObject([System.Text.Json.Nodes.JsonNode]::Parse('{"@odata.etag":"W/\"1\"","number":"10000","displayName":"Adatum"}'))
+            ($o | Format-Table | Out-String) -match 'etag'
+            ($o | Select-Object * | Format-Table | Out-String) -match 'etag'
+            $o.'@odata.etag'
+            """);
+        Assert.Equal([false, true, "W/\"1\""], result.Output.Select(o => o.BaseObject));
+    }
+
+    [Fact]
     public void Failed_get_warns_and_failed_post_throws()
     {
         var name = Unique("Err");

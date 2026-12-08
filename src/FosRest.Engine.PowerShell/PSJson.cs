@@ -35,8 +35,24 @@ public static partial class PSJson
             // PowerShell property names are case-insensitive; a JSON object with "id" and "Id" keeps the first.
             if (result.Properties[name] is null) result.Properties.Add(new PSNoteProperty(name, ToPSObject(value)));
         }
+        HideAnnotations(result);
         return result;
     }
+
+    /// <summary>
+    /// OData annotations (<c>@odata.etag</c>, <c>manager@odata.type</c>) stay on the object - an etag is what an update's
+    /// <c>If-Match</c> wants - but out of the default table and list: <c>Select-Object *</c> or the property shows them.
+    /// </summary>
+    private static void HideAnnotations(PSObject result)
+    {
+        var names = result.Properties.Select(p => p.Name).ToList();
+        if (!names.Any(IsAnnotation)) return;
+        var shown = names.Where(n => !IsAnnotation(n)).ToArray();
+        if (shown.Length == 0) return;
+        result.Members.Add(new PSMemberSet("PSStandardMembers", [new PSPropertySet("DefaultDisplayPropertySet", shown)]));
+    }
+
+    private static bool IsAnnotation(string name) => name.Contains("@odata.", StringComparison.OrdinalIgnoreCase);
 
     private static object? ToScalar(JsonValue value)
     {
