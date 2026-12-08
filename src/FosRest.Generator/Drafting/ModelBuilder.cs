@@ -251,7 +251,8 @@ public sealed class ModelBuilder
     /// <summary>
     /// A schema's properties with those of its <c>allOf</c> parts first; a later one of the same name replaces an earlier
     /// one. Then those of each <c>oneOf</c>/<c>anyOf</c> alternative not there yet - an answer is one of them - where a
-    /// name the alternatives give different types is JSON (a null schema).
+    /// name that is an object in each is the union of those objects, and one the alternatives give other different
+    /// types is JSON (a null schema).
     /// </summary>
     private static void Collect(JsonObject document, JsonNode? schema, List<(string Name, JsonNode? Schema)> properties, HashSet<JsonNode> visited)
     {
@@ -272,10 +273,21 @@ public sealed class ModelBuilder
             {
                 var at = properties.FindIndex(p => p.Name == name);
                 if (at < 0) properties.Add((name, propertySchema));
-                else if (properties[at].Schema is { } known && Shape(document, known) != Shape(document, propertySchema)) properties[at] = (name, null);
+                else if (properties[at].Schema is not { } known || ReferenceEquals(Resolve(document, known), Resolve(document, propertySchema))) continue;
+                // An object in each (an SRV record's data, a CAA record's): one class of both, as the record is one.
+                else if (Resolve(document, known) is { } a && IsModel(document, a) && Resolve(document, propertySchema) is { } b && IsModel(document, b))
+                {
+                    // Thirteen record types, thirteen objects: one union of them, not unions nested thirteen deep.
+                    if (known[MergedUnion] is not null) known["anyOf"]!.AsArray().Add(propertySchema!.DeepClone());
+                    else properties[at] = (name, new JsonObject { [MergedUnion] = true, ["anyOf"] = new JsonArray(known.DeepClone(), propertySchema!.DeepClone()) });
+                }
+                else if (Shape(document, known) != Shape(document, propertySchema)) properties[at] = (name, null);
             }
         }
     }
+
+    /// <summary>Marks a union <see cref="Collect"/> made of the alternatives' objects, which more of them join.</summary>
+    private const string MergedUnion = "x-fosrest-merged";
 
     /// <summary>What a property holds, to tell whether two alternatives agree: the definition it names, else its JSON type.</summary>
     private static string Shape(JsonObject document, JsonNode? schema)

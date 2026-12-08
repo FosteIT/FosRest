@@ -303,8 +303,9 @@ public class ModelTests
               "Record": {"type": "object", "allOf": [
                 {"anyOf": [{"$ref": "#/components/schemas/A"}, {"$ref": "#/components/schemas/Mx"}]},
                 {"properties": {"id": {"type": "string"}, "created_on": {"type": "string", "format": "date-time"}}}]},
-              "A": {"properties": {"name": {"type": "string"}, "type": {"type": "string"}, "ttl": {"type": "integer"}}},
-              "Mx": {"properties": {"name": {"type": "string"}, "type": {"type": "string", "enum": ["MX"]}, "priority": {"type": "integer"}, "ttl": {"type": "string"}}},
+              "A": {"properties": {"name": {"type": "string"}, "type": {"type": "string"}, "ttl": {"type": "integer"}, "data": {"type": "object", "properties": {"ip": {"type": "string"}}}}},
+              "Mx": {"properties": {"name": {"type": "string"}, "type": {"type": "string", "enum": ["MX"]}, "priority": {"type": "integer"}, "ttl": {"type": "string"},
+                                    "data": {"type": "object", "properties": {"target": {"type": "string"}, "port": {"type": "integer"}}}}},
               "Answer": {"oneOf": [{"$ref": "#/components/schemas/A"}, {"$ref": "#/components/schemas/Mx"}, {"type": "null"}]},
               "Mixed": {"oneOf": [{"type": "string"}, {"$ref": "#/components/schemas/A"}]}
             }}}
@@ -323,13 +324,29 @@ public class ModelTests
 
         // Every alternative's properties, then the shared ones; ttl is a number in one and text in the other: JSON.
         Assert.Equal(
-            [("name", "string"), ("type", "string"), ("ttl", "json"), ("priority", "long"), ("id", "string"), ("created_on", "datetime")],
+            [("name", "string"), ("type", "string"), ("ttl", "json"), ("data", "model:RecordData"), ("priority", "long"), ("id", "string"), ("created_on", "datetime")],
             models["Record"].Properties.Select(p => (p.JsonName, p.Type)));
+        // An object in each alternative: one class of both.
+        Assert.Equal(["ip", "target", "port"], models["RecordData"].Properties.Select(p => p.JsonName));
         // A union of objects alone is a class too; one with anything else in it stays JSON.
         Assert.Equal(["answer", "mixed"], models["Holder"].Properties.Select(p => p.JsonName));
         Assert.Equal("model:Answer", models["Holder"].Properties[0].Type);
         Assert.Equal("json", models["Holder"].Properties[1].Type);
-        Assert.Equal(["name", "type", "ttl", "priority"], models["Answer"].Properties.Select(p => p.JsonName));
+        Assert.Equal(["name", "type", "ttl", "data", "priority"], models["Answer"].Properties.Select(p => p.JsonName));
+    }
+
+    [Fact]
+    public void An_object_in_every_alternative_is_one_class_however_many_there_are()
+    {
+        // Cloudflare's DNS records: thirteen record types, each with data of its own.
+        var alternatives = string.Join(",", Enumerable.Range(1, 12).Select(i => "{\"properties\": {\"data\": {\"type\": \"object\", \"properties\": {\"p" + i + "\": {\"type\": \"string\"} } } } }"));
+        var document = System.Text.Json.Nodes.JsonNode.Parse("{\"components\": {\"schemas\": {\"Record\": {\"oneOf\": [" + alternatives + "] } } } }")!.AsObject();
+        var operation = System.Text.Json.Nodes.JsonNode.Parse("""{"responses": {"200": {"content": {"application/json": {"schema": {"$ref": "#/components/schemas/Record"} } } } } }""");
+        var builder = new ModelBuilder([]);
+        Assert.Equal("model:#0", builder.ResponseType(document, "dns", "Dns", operation, "Record"));
+        var models = builder.Finish([]).Models.ToDictionary(m => m.Name);
+        Assert.Equal("model:RecordData", models["Record"].Properties.Single().Type);
+        Assert.Equal(Enumerable.Range(1, 12).Select(i => $"p{i}"), models["RecordData"].Properties.Select(p => p.JsonName));
     }
 
     [Fact]
