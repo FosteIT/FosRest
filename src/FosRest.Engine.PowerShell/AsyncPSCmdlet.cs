@@ -34,7 +34,8 @@ public abstract class AsyncPSCmdlet : PSCmdlet, IDisposable
     protected override void StopProcessing() => _cancellation.Cancel();
 
     /// <summary>Writes every item of an engine stream as it arrives, converted to PowerShell objects.</summary>
-    protected async Task WriteItemsAsync(IAsyncEnumerable<System.Text.Json.Nodes.JsonNode?> items, Type? shape = null)
+    protected Task WriteItemsAsync(IAsyncEnumerable<System.Text.Json.Nodes.JsonNode?> items) => WriteItemsAsync(items, null);
+    protected async Task WriteItemsAsync(IAsyncEnumerable<System.Text.Json.Nodes.JsonNode?> items, Type? shape)
     {
         await foreach (var item in items.WithCancellation(CancellationToken)) WriteObject(PSJson.ToPSObject(item, shape));
     }
