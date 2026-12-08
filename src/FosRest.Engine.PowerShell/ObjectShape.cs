@@ -65,8 +65,8 @@ internal sealed class ObjectShape
     public Member? FromJson(string jsonName) =>
         _byJson.TryGetValue(jsonName, out var member) || _byJsonIgnoreCase.TryGetValue(jsonName, out member) ? member : null;
 
-    /// <summary>The JSON name of a property the object has, or null for one the class doesn't know (sent as it is).</summary>
-    public string? ToJson(string name) => _byName.TryGetValue(name, out var member) ? member.JsonName : null;
+    /// <summary>The member a property (or hashtable key) is, by its name in any case; null for one the class doesn't know (sent as it is).</summary>
+    public Member? FromName(string name) => _byName.TryGetValue(name, out var member) ? member : null;
 
     /// <summary>
     /// The shape an object was written as, by its type name. Only classes this process has written objects of are known;

@@ -10,7 +10,7 @@
     <!-- Missing XML doc comments are not worth failing a build over. -->
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
 
-    <Version>0.2.0</Version>
+    <Version>0.3.0</Version>
     <Authors>Birk Føste</Authors>
     <Company>Foste IT ApS</Company>
     <Copyright>(c) Birk Føste. All rights reserved.</Copyright>

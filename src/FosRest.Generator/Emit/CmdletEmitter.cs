@@ -130,7 +130,7 @@ internal static partial class CmdletEmitter
                     foreach (var p in props)
                     {
                         var id = Naming.Identifier(p.Config.Param);
-                        var value = p.IsJson ? $"base.ToJson(this.{id})" : $"this.{id}";
+                        var value = p.IsJson ? $"base.ToJson(this.{id}{m.BodyShapeArgument(c, p.Config.JsonName)})" : $"this.{id}";
                         w.Line($"if (base.IsBound({Naming.Literal(id)})) body.{p.CSharpName} = {value};");
                     }
                     w.Line($"return base.WriteResultAsync({Client()}.{(isNew ? $"Create{m.JsonInfix(c, "New")}Async" : $"Update{m.JsonInfix(c, "Set")}Async")}({PathArgs(pathParams)}body, {Tail}){m.ShapeArgument(c, verb)});");

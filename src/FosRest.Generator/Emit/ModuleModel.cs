@@ -67,6 +67,22 @@ public sealed class ModuleModel
 
     /// <summary>The object class argument a cmdlet's write takes (<c>, typeof(...)</c>), or nothing.</summary>
     public string ShapeArgument(ResourceConfig config, string key) => ObjectClass(config, key) is { } cls ? $", typeof({cls})" : "";
+
+    /// <summary>
+    /// The object class a New or Set hashtable parameter stands for (<c>, typeof(...)</c>), or nothing: the class of the
+    /// same-named property of the resource's model (<c>-Plan</c> of a zone is a <c>ZonesZonePlan</c>), so the class's
+    /// names in it go under the API's. Request bodies have no models of their own; the resource's names are the same.
+    /// </summary>
+    public string BodyShapeArgument(ResourceConfig config, string jsonName)
+    {
+        if (!PascalCase) return "";
+        var resource = new[] { "Get", "List", "Set", "New" }.Select(k => config.Models?.GetValueOrDefault(k)).OfType<string>().Select(ModelTypes.ModelName).OfType<string>().FirstOrDefault();
+        if (resource is null || !_modelsByName.TryGetValue(resource, out var model)) return "";
+        var property = model.Properties.FirstOrDefault(p => p.JsonName == jsonName) ?? model.Properties.FirstOrDefault(p => string.Equals(p.JsonName, jsonName, StringComparison.OrdinalIgnoreCase));
+        return property is not null && ModelTypes.ModelName(property.Type) is { } nested && _modelNames.Contains(nested) ? $", typeof({ObjectClass(nested)})" : "";
+    }
+
+    private readonly Dictionary<string, ModelConfig> _modelsByName = new(StringComparer.Ordinal);
     /// <summary>The type data file beside the manifest: <c>Fos.TOPdesk.Types.ps1xml</c>.</summary>
     public string TypesFile => ModuleName + ".Types.ps1xml";
 
@@ -192,6 +208,7 @@ public sealed class ModuleModel
                 .Select(t => ModelTypes.ModelName(t)!).ToHashSet(StringComparer.Ordinal),
         };
         model._modelNames.UnionWith(model.Models.Select(x => x.Name));
+        foreach (var x in model.Models) model._modelsByName.TryAdd(x.Name, x);
         // The classes in the client's own namespace (not its Models one), which a model's type name must not be.
         model._clientTypeNames.UnionWith(new[] { model.ClientClass, model.OperationsClass }
             .Concat(resources.SelectMany(r => new[] { r.OperationsClass, r.BodyClass, r.ListQueryClass, r.GetQueryClass }))

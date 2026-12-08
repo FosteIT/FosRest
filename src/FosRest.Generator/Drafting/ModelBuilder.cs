@@ -7,8 +7,10 @@ namespace FosRest.Generator.Drafting;
 /// <summary>
 /// Typed models for one module, from the schemas of the answers its client returns. Each <c>$ref</c>'d object schema is
 /// a model named after its definition, an inline one is named after where it sits (<c>Incident</c> + <c>caller</c> →
-/// <c>IncidentCaller</c>); <c>allOf</c> is flattened into one class, <c>oneOf</c>/<c>anyOf</c> stay JSON. The same name in
-/// several spec files is one model when the shapes agree, else each is prefixed with its service.
+/// <c>IncidentCaller</c>); <c>allOf</c> is flattened into one class, and so are the objects of a <c>oneOf</c>/<c>anyOf</c>
+/// (every property of every alternative, nullable as all are; one the alternatives type differently is JSON), while a
+/// union with anything but objects in it stays JSON. The same name in several spec files is one model when the shapes
+/// agree, else each is prefixed with its service.
 /// </summary>
 /// <remarks>Types are <see cref="ModelTypes"/> strings naming models by an internal id until <see cref="Finish"/>.</remarks>
 public sealed class ModelBuilder
@@ -172,7 +174,7 @@ public sealed class ModelBuilder
             var resolved = Json.ResolveRef(spec.Document, reference);
             if (resolved is not JsonObject) return _byRef[key] = ModelTypes.Json;
             var refName = ModelName(reference.Split('/')[^1]);
-            if (IsModel(resolved))
+            if (IsModel(spec.Document, resolved))
             {
                 var draft = NewDraft(refName, spec, resolved);
                 _byRef[key] = ModelTypes.Model(draft.Key);
@@ -188,9 +190,11 @@ public sealed class ModelBuilder
         if ((schema.Arr("oneOf") ?? schema.Arr("anyOf")) is { } alternatives)
         {
             var real = alternatives.Where(a => a.SchemaType() != "null").ToList();
-            return real.Count == 1 ? TypeOf(spec, real[0], name, depth + 1) : ModelTypes.Json;
+            if (real.Count == 1) return TypeOf(spec, real[0], name, depth + 1);
+            // Objects of several shapes (a DNS record of each record type): one class of them all, below.
+            if (!IsModel(spec.Document, schema)) return ModelTypes.Json;
         }
-        if (IsModel(schema))
+        if (IsModel(spec.Document, schema))
         {
             if (_byNode.TryGetValue(schema, out var known)) return ModelTypes.Model(known.Key);
             var draft = NewDraft(name, spec, schema);
@@ -213,9 +217,17 @@ public sealed class ModelBuilder
         };
     }
 
-    /// <summary>An object with properties of its own or from <c>allOf</c>.</summary>
-    private static bool IsModel(JsonNode schema) =>
-        schema.Obj("properties") is { Count: > 0 } || schema.Arr("allOf") is { Count: > 1 } || (schema.Arr("allOf") is { Count: 1 } && schema.Obj("properties") is { Count: > 0 });
+    /// <summary>
+    /// An object with properties of its own or from <c>allOf</c> - or one of several shapes (<c>oneOf</c>/<c>anyOf</c> of
+    /// objects alone), whose class has the properties of them all: an answer is one of them, so it has some of those.
+    /// </summary>
+    private static bool IsModel(JsonObject document, JsonNode schema, int depth = 0)
+    {
+        if (schema.Obj("properties") is { Count: > 0 } || schema.Arr("allOf") is { Count: > 1 }) return true;
+        if (depth > 8 || (schema.Arr("oneOf") ?? schema.Arr("anyOf")) is not { } alternatives) return false;
+        var real = alternatives.Where(a => a.SchemaType() != "null").ToList();
+        return real.Count > 1 && real.All(a => Resolve(document, a) is { } resolved && IsModel(document, resolved, depth + 1));
+    }
 
     private Draft NewDraft(string name, Spec spec, JsonNode schema)
     {
@@ -236,7 +248,11 @@ public sealed class ModelBuilder
         }
     }
 
-    /// <summary>A schema's properties with those of its <c>allOf</c> parts first; a later one of the same name replaces an earlier one.</summary>
+    /// <summary>
+    /// A schema's properties with those of its <c>allOf</c> parts first; a later one of the same name replaces an earlier
+    /// one. Then those of each <c>oneOf</c>/<c>anyOf</c> alternative not there yet - an answer is one of them - where a
+    /// name the alternatives give different types is JSON (a null schema).
+    /// </summary>
     private static void Collect(JsonObject document, JsonNode? schema, List<(string Name, JsonNode? Schema)> properties, HashSet<JsonNode> visited)
     {
         schema = Resolve(document, schema);
@@ -248,6 +264,29 @@ public sealed class ModelBuilder
             if (at >= 0) properties[at] = (name, propertySchema);
             else properties.Add((name, propertySchema));
         }
+        foreach (var alternative in schema.Arr("oneOf") ?? schema.Arr("anyOf") ?? [])
+        {
+            var own = new List<(string Name, JsonNode? Schema)>();
+            Collect(document, alternative, own, visited);
+            foreach (var (name, propertySchema) in own)
+            {
+                var at = properties.FindIndex(p => p.Name == name);
+                if (at < 0) properties.Add((name, propertySchema));
+                else if (properties[at].Schema is { } known && Shape(document, known) != Shape(document, propertySchema)) properties[at] = (name, null);
+            }
+        }
+    }
+
+    /// <summary>What a property holds, to tell whether two alternatives agree: the definition it names, else its JSON type.</summary>
+    private static string Shape(JsonObject document, JsonNode? schema)
+    {
+        if (schema.Str("$ref") is { } reference) return reference;
+        var resolved = Resolve(document, schema);
+        return resolved.SchemaType() switch
+        {
+            "array" => "array of " + Shape(document, resolved.Prop("items")),
+            var type => $"{type}/{resolved.Str("format")}",
+        };
     }
 
     /// <summary>A property's schema, its own or from an <c>allOf</c> part (Cloudflare's envelopes are <c>allOf</c> a common response).</summary>

@@ -269,6 +269,13 @@ public class ModelTests
         Assert.Contains("[OutputType(typeof(PSObject))]", count);
         Assert.DoesNotContain("typeof(global::", count);
 
+        // A hashtable parameter stands for the class of the resource's property of its name: its names go back to the API's.
+        var ticketConfig = m.Resources.Single(r => r.Config.Noun == "TOPdeskTicket").Config;
+        Assert.Equal(", typeof(global::Fos.TOPdesk.Objects.TicketCaller)", m.BodyShapeArgument(ticketConfig, "caller"));
+        Assert.Equal(", typeof(global::Fos.TOPdesk.Objects.Ticket)", m.BodyShapeArgument(ticketConfig, "Parent"));
+        Assert.Equal("", m.BodyShapeArgument(ticketConfig, "labels")); // a map of text: nothing to rename
+        Assert.Equal("", m.BodyShapeArgument(ticketConfig, "unknown"));
+
         var objects = ModelEmitter.Objects(m).ReplaceLineEndings("\n");
         Assert.Contains("namespace Fos.TOPdesk.Objects;", objects);
         var t = objects[objects.IndexOf("internal sealed class Ticket\n", StringComparison.Ordinal)..];
@@ -285,6 +292,44 @@ public class ModelTests
         Assert.Contains("public object Either { get; set; }", t);
         Assert.Contains("[global::FosRest.Engine.PowerShell.FosRestJson(\"ticket\")] public string TicketValue { get; set; }", t);
         Assert.Contains("public global::Fos.TOPdesk.Objects.Ticket Parent { get; set; }", t);
+    }
+
+    [Fact]
+    public void Objects_of_several_shapes_are_one_class_of_them_all()
+    {
+        // Cloudflare's DNS record: allOf [anyOf [one record type, another], what every record has].
+        var document = System.Text.Json.Nodes.JsonNode.Parse("""
+            {"components": {"schemas": {
+              "Record": {"type": "object", "allOf": [
+                {"anyOf": [{"$ref": "#/components/schemas/A"}, {"$ref": "#/components/schemas/Mx"}]},
+                {"properties": {"id": {"type": "string"}, "created_on": {"type": "string", "format": "date-time"}}}]},
+              "A": {"properties": {"name": {"type": "string"}, "type": {"type": "string"}, "ttl": {"type": "integer"}}},
+              "Mx": {"properties": {"name": {"type": "string"}, "type": {"type": "string", "enum": ["MX"]}, "priority": {"type": "integer"}, "ttl": {"type": "string"}}},
+              "Answer": {"oneOf": [{"$ref": "#/components/schemas/A"}, {"$ref": "#/components/schemas/Mx"}, {"type": "null"}]},
+              "Mixed": {"oneOf": [{"type": "string"}, {"$ref": "#/components/schemas/A"}]}
+            }}}
+            """)!.AsObject();
+        static System.Text.Json.Nodes.JsonNode Answering(string schema) =>
+            System.Text.Json.Nodes.JsonNode.Parse("""{"responses": {"200": {"content": {"application/json": {"schema": """ + schema + "} } } } }")!;
+
+        var builder = new ModelBuilder([]);
+        var record = builder.ResponseType(document, "dns", "Dns", Answering("""{"$ref": "#/components/schemas/Record"}"""), "Record");
+        var holder = builder.ResponseType(document, "dns", "Dns", Answering("""
+            {"type": "object", "properties": {"answer": {"$ref": "#/components/schemas/Answer"}, "mixed": {"$ref": "#/components/schemas/Mixed"}}}
+            """), "Holder");
+        Assert.NotNull(record);
+        Assert.NotNull(holder);
+        var models = builder.Finish([]).Models.ToDictionary(m => m.Name);
+
+        // Every alternative's properties, then the shared ones; ttl is a number in one and text in the other: JSON.
+        Assert.Equal(
+            [("name", "string"), ("type", "string"), ("ttl", "json"), ("priority", "long"), ("id", "string"), ("created_on", "datetime")],
+            models["Record"].Properties.Select(p => (p.JsonName, p.Type)));
+        // A union of objects alone is a class too; one with anything else in it stays JSON.
+        Assert.Equal(["answer", "mixed"], models["Holder"].Properties.Select(p => p.JsonName));
+        Assert.Equal("model:Answer", models["Holder"].Properties[0].Type);
+        Assert.Equal("json", models["Holder"].Properties[1].Type);
+        Assert.Equal(["name", "type", "ttl", "priority"], models["Answer"].Properties.Select(p => p.JsonName));
     }
 
     [Fact]

@@ -84,8 +84,11 @@ Changes from the PowerShell engine:
   (`Fos.Cloudflare.Objects.ZonesZone`) that `[OutputType]` names, so completion works with nothing loaded on import (no
   `Types.ps1xml`). The objects stay PSCustomObjects built from the JSON, so nothing fails on an answer the spec gets
   wrong; a property the spec doesn't describe keeps the API's name. Objects a cmdlet wrote go back under the API's names
-  (`-Body`, hashtable parameters); hashtables, `Select-Object -Property` results and `ConvertTo-Json` use the names they
-  have. Filters and other query values still take the API's names.
+  (`-Body`, hashtable parameters), and so does a hashtable given to a New or Set parameter whose property the resource's
+  model types (`-Plan @{ LegacyId = 'pro' }` sends `legacy_id`); `ConvertTo-FosRestJson` writes the API's JSON, where
+  `ConvertTo-Json` keeps the class's names. Filters and other query values still take the API's names.
+- Unions: an answer that is one of several object shapes (`oneOf`/`anyOf`, like Cloudflare's DNS record of each record
+  type) is one model with the properties of them all - a property the alternatives type differently is JSON.
 - ASP.NET Core and other hosts: `FosRest.Extensions.DependencyInjection` gives every generated client named connections -
   one host and account each, so one app can serve one TOPdesk or a TOPdesk per customer:
 

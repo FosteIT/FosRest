@@ -176,6 +176,10 @@ public class ModuleTests(ApiFixture api) : IClassFixture<ApiFixture>
             $back['by_name'].ToJsonString()
             [FosRest.Engine.PowerShell.PSJson]::ToJsonNode(($zone | Select-Object ZoneId)).ToJsonString()
             [FosRest.Engine.PowerShell.PSJson]::ToJsonNode(@{ ZoneId = 'z3' }).ToJsonString()
+            # A hashtable a New or Set cmdlet knows the class of: its names in any case, the API's as they are, a map's keys as data.
+            [FosRest.Engine.PowerShell.PSJson]::ToJsonNode([ordered]@{ ZoneId = 'z4'; meta = [ordered]@{ SourceIp = '4.4.4.4' }; Rules = @(@{ 'source-ip' = '5.5.5.5' }); ByName = @{ Web_2 = @{ SourceIp = '6.6.6.6' } }; other_key = 1 }, $zoneType).ToJsonString()
+            $zone.Meta | ConvertTo-FosRestJson -Compress
+            $zone.Meta, $zone.Rules[0] | ConvertTo-FosRestJson -Compress
 
             # Tab completion reads the class a cmdlet declares, internal as it is.
             Import-Module -Assembly $zoneType.Assembly
@@ -190,6 +194,8 @@ public class ModuleTests(ApiFixture api) : IClassFixture<ApiFixture>
                 // Select-Object makes a new object, of no class (Selected.System.Management.Automation.PSCustomObject),
                 // and a hashtable has none: both go with the names they have.
                 """{"web_1":{"source-ip":"3.3.3.3"}}""", """{"ZoneId":"z1"}""", """{"ZoneId":"z3"}""",
+                """{"zone_id":"z4","meta":{"source-ip":"4.4.4.4"},"rules":[{"source-ip":"5.5.5.5"}],"by_name":{"Web_2":{"source-ip":"6.6.6.6"}},"other_key":1}""",
+                """{"source-ip":"1.1.1.1"}""", """[{"source-ip":"1.1.1.1"},{"source-ip":"2.2.2.2"}]""",
                 "CreatedOn", "SourceIp", "SourceIp", "AddDays(",
             ],
             result.Output.Select(o => o.BaseObject));

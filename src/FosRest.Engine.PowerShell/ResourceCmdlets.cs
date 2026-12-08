@@ -19,6 +19,9 @@ public abstract class FosRestResourceCmdlet : AsyncPSCmdlet
     /// <summary>A hashtable, PSCustomObject or array parameter as JSON.</summary>
     protected JsonNode? ToJson(object? value) => PSJson.ToJsonNode(value);
 
+    /// <summary>A hashtable, PSCustomObject or array parameter standing for an object class of the module, under the API's names.</summary>
+    protected JsonNode? ToJson(object? value, Type? shape) => PSJson.ToJsonNode(value, shape);
+
     /// <summary>Writes a response body: an array item by item, anything else as one object, an empty body not at all.</summary>
     protected void WriteResult(JsonNode? result) => WriteResult(result, null);
 

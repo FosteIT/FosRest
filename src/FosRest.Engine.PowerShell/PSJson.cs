@@ -115,14 +115,24 @@ public static partial class PSJson
     /// Converts a PowerShell value - hashtable, PSCustomObject, array, scalar, or any .NET object's public
     /// properties - to JSON. A string is a JSON string; parse JSON text with <see cref="JsonNode.Parse(string, JsonNodeOptions?, JsonDocumentOptions)"/>.
     /// </summary>
-    public static JsonNode? ToJsonNode(object? value) => ToJsonNode(value, 0);
+    public static JsonNode? ToJsonNode(object? value) => ToJsonNode(value, 0, null, false);
 
-    private static JsonNode? ToJsonNode(object? value, int depth)
+    /// <summary>
+    /// As <see cref="ToJsonNode(object?)"/>, for a value standing for a generated module's object class
+    /// (<paramref name="shape"/>): the class's names - in any case, a hashtable's keys as an object's properties, nested
+    /// ones too - go under the API's (<c>@{ LegacyId = 'pro' }</c> is <c>{"legacy_id":"pro"}</c>). A name the class doesn't
+    /// know goes as it is, so the API's own names work as well.
+    /// </summary>
+    public static JsonNode? ToJsonNode(object? value, Type? shape) => ToJsonNode(value, 0, shape is null ? null : ObjectShape.For(shape), false);
+
+    /// <param name="shape">The class the value stands for, if any; an object a cmdlet wrote names its own.</param>
+    /// <param name="map">The value is a map of <paramref name="shape"/>: its keys are data, its values the class.</param>
+    private static JsonNode? ToJsonNode(object? value, int depth, ObjectShape? shape, bool map)
     {
         if (depth > MaxDepth) throw new ArgumentException($"Object is nested deeper than {MaxDepth} levels (a reference cycle?).");
         if (value is PSObject pso)
         {
-            if (pso.BaseObject is PSCustomObject) return FromProperties(pso, depth);
+            if (pso.BaseObject is PSCustomObject) return FromProperties(pso, depth, shape, map);
             value = pso.BaseObject;
         }
 
@@ -149,31 +159,48 @@ public static partial class PSJson
                 throw new ArgumentException("A SecureString cannot be sent as JSON; convert it explicitly.");
             case IDictionary dict:
                 var obj = new JsonObject();
-                foreach (DictionaryEntry entry in dict) obj[entry.Key.ToString()!] = ToJsonNode(entry.Value, depth + 1);
+                foreach (DictionaryEntry entry in dict)
+                {
+                    var (name, inner, innerMap) = Key(shape, map, entry.Key.ToString()!);
+                    obj[name] = ToJsonNode(entry.Value, depth + 1, inner, innerMap);
+                }
                 return obj;
             case IEnumerable list:
                 var array = new JsonArray();
-                foreach (var item in list) array.Add(ToJsonNode(item, depth + 1));
+                foreach (var item in list) array.Add(ToJsonNode(item, depth + 1, shape, map));
                 return array;
             default:
-                return FromProperties(PSObject.AsPSObject(value), depth);
+                return FromProperties(PSObject.AsPSObject(value), depth, null, false);
         }
     }
 
-    /// <summary>An object's properties as JSON - under the API's names when a cmdlet wrote it as a class with names of its own.</summary>
-    private static JsonObject FromProperties(PSObject pso, int depth)
+    /// <summary>
+    /// An object's properties as JSON - under the API's names when a cmdlet wrote it as a class with names of its own, or
+    /// it stands for one (<paramref name="shape"/>).
+    /// </summary>
+    private static JsonObject FromProperties(PSObject pso, int depth, ObjectShape? shape, bool map)
     {
         var obj = new JsonObject();
-        var shape = pso.BaseObject is PSCustomObject ? ObjectShape.Of(pso.TypeNames) : null;
+        if (pso.BaseObject is PSCustomObject && ObjectShape.Of(pso.TypeNames) is { } written) (shape, map) = (written, false);
         foreach (var property in pso.Properties)
         {
             if (property.MemberType is not (PSMemberTypes.NoteProperty or PSMemberTypes.Property or PSMemberTypes.AliasProperty or PSMemberTypes.ScriptProperty)) continue;
             object? propertyValue;
             try { propertyValue = property.Value; }
             catch (GetValueException) { continue; }
-            obj[shape?.ToJson(property.Name) ?? property.Name] = ToJsonNode(propertyValue, depth + 1);
+            var (name, inner, innerMap) = Key(shape, map, property.Name);
+            obj[name] = ToJsonNode(propertyValue, depth + 1, inner, innerMap);
         }
         return obj;
+    }
+
+    /// <summary>A property's (or key's) JSON name, and the class its value stands for: the member's, a map's values', or none.</summary>
+    private static (string Name, ObjectShape? Shape, bool Map) Key(ObjectShape? shape, bool map, string name)
+    {
+        if (map) return (name, shape, false);
+        if (shape?.FromName(name) is not { } member) return (name, null, false);
+        return member.MapOf is { } mapOf ? (member.JsonName, ObjectShape.For(mapOf), true)
+            : (member.JsonName, member.Nested is { } nested ? ObjectShape.For(nested) : null, false);
     }
 
     /// <summary>A request body from a cmdlet parameter: a string goes as it is, anything else is converted to JSON.</summary>

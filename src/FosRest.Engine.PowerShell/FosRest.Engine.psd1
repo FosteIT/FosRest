@@ -11,6 +11,7 @@
 
     CmdletsToExport      = @(
         'Connect-FosRestSession'
+        'ConvertTo-FosRestJson'
         'Disconnect-FosRestSession'
         'Get-FosRestAccessToken'
         'Get-FosRestEngineConfig'

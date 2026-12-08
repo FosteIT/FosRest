@@ -30,7 +30,7 @@ public class HelpTests
         try
         {
             var (path, count) = MamlHelpWriter.Write(EngineAssembly(), dir);
-            Assert.Equal(11, count);
+            Assert.Equal(12, count);
             var commands = XDocument.Load(path).Descendants(Command + "command").ToDictionary(c => c.Element(Command + "details")!.Element(Command + "name")!.Value);
 
             var invoke = commands["Invoke-FosRestRequest"];
