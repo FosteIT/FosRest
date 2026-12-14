@@ -123,6 +123,34 @@ public class EmitTests
     }
 
     [Fact]
+    public void Built_against_packages_the_engine_module_comes_from_the_restored_package()
+    {
+        var root = Directory.CreateTempSubdirectory("fosrest-assets-").FullName;
+        try
+        {
+            // A restore's assets file: the package folders, and each library's path under them.
+            var packages = Path.Combine(root, "packages") + Path.DirectorySeparatorChar;
+            var module = Path.Combine(packages, "fosrest.engine.powershell", "0.3.0-preview.1", "module");
+            Directory.CreateDirectory(module);
+            File.WriteAllText(Path.Combine(module, "FosRest.Engine.psd1"), "@{}");
+            var assets = Path.Combine(root, "project.assets.json");
+            File.WriteAllText(assets, new System.Text.Json.Nodes.JsonObject
+            {
+                ["libraries"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["FosRest.Engine/0.3.0-preview.1"] = new System.Text.Json.Nodes.JsonObject { ["path"] = "fosrest.engine/0.3.0-preview.1" },
+                    ["FosRest.Engine.PowerShell/0.3.0-preview.1"] = new System.Text.Json.Nodes.JsonObject { ["path"] = "fosrest.engine.powershell/0.3.0-preview.1" },
+                },
+                ["packageFolders"] = new System.Text.Json.Nodes.JsonObject { [packages] = new System.Text.Json.Nodes.JsonObject() },
+            }.ToJsonString());
+
+            Assert.Equal(Path.GetFullPath(module), Path.GetFullPath(ModuleGenerator.EnginePackageModule(assets)!));
+            Assert.Null(ModuleGenerator.EnginePackageModule(Path.Combine(root, "missing.json")));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
+    [Fact]
     public void Legacy_PS_module_names_still_map_to_a_client()
     {
         var m = ModuleModel.Create(Product, "PS.Azure.Compute", [Config("AzureDisk", "Azure")]);

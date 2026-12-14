@@ -111,12 +111,22 @@ public static class ModuleGenerator
             if (Directory.Exists(engineModule)) CopyDirectory(engineModule, Path.Combine(outDir, "modules", "FosRest.Engine"));
             else log($"FosRest.Engine module not found at {engineModule}; build FosRest first.");
         }
+        else if (generated.Modules.Count > 0)
+        {
+            // Built against packages: the engine module ships in FosRest.Engine.PowerShell's (module/), where restore put it.
+            var first = generated.Modules[0];
+            var assets = Path.Combine(outDir, "src", first.ModuleName, first.PowerShellAssembly, "obj", "project.assets.json");
+            if (EnginePackageModule(assets) is { } engineModule) CopyDirectory(engineModule, Path.Combine(outDir, "modules", "FosRest.Engine"));
+            else log($"FosRest.Engine module not found in the FosRest.Engine.PowerShell package restored for {first.ModuleName}.");
+        }
 
         // Get-Help text: the help file beside each module, from its cmdlets and their doc comments.
         foreach (var m in generated.Modules)
         {
             var bin = Path.Combine(outDir, "src", m.ModuleName, m.PowerShellAssembly, "bin", "Release", ProjectEmitter.TargetFramework);
-            var (helpFile, cmdlets) = Help.MamlHelpWriter.Write(Path.Combine(bin, m.PowerShellAssembly + ".dll"), Path.Combine(outDir, "modules", m.ModuleName, "en-US"));
+            // The engine module's folder too: built against packages, FosRest.Engine.PowerShell isn't copied into bin.
+            var (helpFile, cmdlets) = Help.MamlHelpWriter.Write(Path.Combine(bin, m.PowerShellAssembly + ".dll"), Path.Combine(outDir, "modules", m.ModuleName, "en-US"),
+                [Path.Combine(outDir, "modules", "FosRest.Engine")]);
             log($"Help for {cmdlets} cmdlet(s): {helpFile}");
         }
 
@@ -130,6 +140,22 @@ public static class ModuleGenerator
             }
         }
         return 0;
+    }
+
+    /// <summary>The module/ folder of the FosRest.Engine.PowerShell package a restore resolved: from its assets file.</summary>
+    internal static string? EnginePackageModule(string assetsFile)
+    {
+        if (!File.Exists(assetsFile)) return null;
+        var assets = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(assetsFile));
+        var library = assets?["libraries"]?.AsObject().FirstOrDefault(l => l.Key.StartsWith("FosRest.Engine.PowerShell/", StringComparison.OrdinalIgnoreCase));
+        var path = library?.Value?["path"]?.GetValue<string>();
+        if (path is null) return null;
+        foreach (var folder in assets?["packageFolders"]?.AsObject().Select(f => f.Key) ?? [])
+        {
+            var module = Path.Combine(folder, path, "module");
+            if (File.Exists(Path.Combine(module, "FosRest.Engine.psd1"))) return module;
+        }
+        return null;
     }
 
     private static int Dotnet(string workingDirectory, Action<string> log, params string[] args)

@@ -1,0 +1,74 @@
+# Publishes FosRest's packages to nuget.org when a version tag is pushed: v0.3.0-preview.1 packs and pushes
+# FosRest.Engine, FosRest.Engine.PowerShell, FosRest.Extensions.DependencyInjection and FosRest.Tool, all 0.3.0-preview.1,
+# after a build and every test. Nothing else publishes; nuget.org versions can be unlisted but never deleted.
+#
+# Needs the repository secret NUGET_API_KEY: a nuget.org API key allowed to push FosRest.* packages.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write   # the GitHub release with the packages attached
+
+jobs:
+  release:
+    # Windows: the engine's tests include its Windows-only parts (the sign-in cache's DPAPI).
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version from the tag
+        id: version
+        shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}' -replace '^v', ''
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "Tag '${{ github.ref_name }}' isn't v<major>.<minor>.<patch>[-prerelease]." }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$(if ($version -like '*-*') { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+
+      - name: Build
+        run: dotnet build FosRest.slnx -c Release -p:Version=${{ steps.version.outputs.version }}
+
+      - name: Test
+        run: dotnet test FosRest.slnx -c Release --no-build
+
+      - name: Pack
+        run: dotnet pack FosRest.slnx -c Release --no-build -p:Version=${{ steps.version.outputs.version }} -o out/packages
+
+      - name: Check the packages
+        shell: pwsh
+        run: |
+          $expected = 'FosRest.Engine', 'FosRest.Engine.PowerShell', 'FosRest.Extensions.DependencyInjection', 'FosRest.Tool' |
+              ForEach-Object { "$_.${{ steps.version.outputs.version }}.nupkg" }
+          $packed = @(Get-ChildItem out/packages -Filter *.nupkg | ForEach-Object Name)
+          $missing = @($expected | Where-Object { $_ -notin $packed }); $extra = @($packed | Where-Object { $_ -notin $expected })
+          if ($missing -or $extra) { throw "Packed $($packed -join ', '); missing $($missing -join ', '); unexpected $($extra -join ', ')." }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: out/packages/*.nupkg
+
+      - name: Push to nuget.org
+        shell: pwsh
+        run: |
+          foreach ($package in Get-ChildItem out/packages -Filter *.nupkg) {
+              dotnet nuget push $package.FullName --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json --skip-duplicate
+              if ($LASTEXITCODE -ne 0) { throw "Pushing $($package.Name) failed." }
+          }
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+
+      - name: GitHub release
+        shell: pwsh
+        run: |
+          $flags = @(if ('${{ steps.version.outputs.prerelease }}' -eq 'true') { '--prerelease' })
+          gh release create '${{ github.ref_name }}' (Get-ChildItem out/packages/*.nupkg).FullName --title '${{ github.ref_name }}' --generate-notes @flags
+        env:
+          GH_TOKEN: ${{ github.token }}

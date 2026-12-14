@@ -6,9 +6,9 @@
     <RootNamespace>FosRest.Generator.Cli</RootNamespace>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>fosrest</ToolCommandName>
-    <PackageId>FosRest.Generator.Cli</PackageId>
+    <PackageId>FosRest.Tool</PackageId>
     <Description>The fosrest tool: generates .NET client libraries and binary PowerShell modules for REST APIs from a product definition.</Description>
-    <!-- Runs on whichever runtime is installed (8 or later). -->
+    <!-- Runs on whichever runtime is installed (10 or later). -->
     <RollForward>Major</RollForward>
     <!-- NU5111: NuGet takes any .ps1 under tools/ for an install script; scripts/ holds what fosrest test and install run. -->
     <NoWarn>$(NoWarn);NU5111</NoWarn>

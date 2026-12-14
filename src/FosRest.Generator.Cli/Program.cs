@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection;
 using FosRest.Generator.Drafting;
 using FosRest.Generator.Model;
 using FosRest.Generator.Products;
@@ -143,7 +144,9 @@ internal static class Program
     /// <summary>Project references into the FosRest checkout this tool runs from (or --fosrest-src), else NuGet packages of the tool's version.</summary>
     private static Emit.EngineReferenceMode EngineReference(CliOptions options)
     {
-        var version = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.2.0";
+        // The package version (0.3.0-preview.1), not the assembly's (0.3.0.0): a prerelease's packages have no plain 0.3.0.
+        var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
+            ?? typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "0.3.0";
         if (options.EnginePackage) return Emit.EngineReferenceMode.FromPackages(version);
         if (options.FosRestSource is { } src) return Emit.EngineReferenceMode.FromSource(src, version);
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)

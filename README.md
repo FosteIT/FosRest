@@ -44,6 +44,13 @@ dotnet pack -c Release        # artifacts/packages/*.nupkg
 Import-Module ./artifacts/modules/FosRest.Engine
 ```
 
+Releasing: push a tag `v<version>` (`v0.3.0-preview.1`). `.github/workflows/release.yml` builds and tests at that version,
+packs FosRest.Engine, FosRest.Engine.PowerShell (with the laid-out module in its `module/` folder),
+FosRest.Extensions.DependencyInjection and FosRest.Tool, pushes them to nuget.org (the `NUGET_API_KEY` secret) and makes
+a GitHub release. A version on nuget.org can be unlisted but not deleted. The packages are MIT-licensed (`LICENSE`).
+Module repositories pin FosRest.Tool in `.config/dotnet-tools.json`; built against packages, `fosrest` copies the engine
+module out of FosRest.Engine.PowerShell's package.
+
 Changes from the PowerShell engine:
 
 - Engines, sessions and auth plugins are process-wide, so they are shared by every runspace (`ForEach-Object -Parallel`

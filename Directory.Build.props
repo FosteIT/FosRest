@@ -10,12 +10,14 @@
     <!-- Missing XML doc comments are not worth failing a build over. -->
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
 
+    <!-- The release workflow packs with the tag's version (v0.3.0-preview.1: -p:Version=0.3.0-preview.1). -->
     <Version>0.3.0</Version>
     <Authors>Birk Føste</Authors>
     <Company>Foste IT ApS</Company>
-    <Copyright>(c) Birk Føste. All rights reserved.</Copyright>
-    <PackageProjectUrl>https://github.com/FosteIT/FosRest</PackageProjectUrl>
-    <RepositoryUrl>https://github.com/FosteIT/FosRest</RepositoryUrl>
+    <Copyright>Copyright (c) 2026 Birk Føste</Copyright>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageTags>fosrest;rest;api;openapi;powershell;codegen</PackageTags>
+    <!-- No project or repository URL while the repository is private: a link there is a 404 to everyone else. -->
     <PackageReadmeFile>README.md</PackageReadmeFile>
 
     <!-- Where `dotnet build` lays out importable PowerShell modules and `dotnet pack` writes .nupkg files. -->
@@ -23,7 +25,8 @@
     <PackageOutputPath>$(ArtifactsRoot)\packages</PackageOutputPath>
   </PropertyGroup>
 
+  <!-- Each package's own README.md, beside its project: what nuget.org shows on the package's page. -->
   <ItemGroup Condition="'$(IsPackable)' != 'false'">
-    <None Include="$(MSBuildThisFileDirectory)README.md" Pack="true" PackagePath="\" Visible="false" />
+    <None Include="$(MSBuildProjectDirectory)\README.md" Pack="true" PackagePath="\" Visible="false" />
   </ItemGroup>
 </Project>

@@ -7,6 +7,8 @@
   <PropertyGroup>
     <RootNamespace>FosRest.Generator</RootNamespace>
     <PackageId>FosRest.Generator</PackageId>
+    <!-- Shipped inside FosRest.Tool, not on its own. -->
+    <IsPackable>false</IsPackable>
     <Description>Generates .NET client libraries and binary PowerShell modules for REST APIs from their OpenAPI/Swagger specs, running on FosRest.Engine.</Description>
   </PropertyGroup>
   <ItemGroup>

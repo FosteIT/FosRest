@@ -11,6 +11,14 @@
     <ModuleName>FosRest.Engine</ModuleName>
     <ModuleOutputDir>$(ArtifactsRoot)\modules\$(ModuleName)</ModuleOutputDir>
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <!-- A module version has no prerelease part: 0.3.0-preview.1 is ModuleVersion 0.3.0 with Prerelease preview1 (letters
+         and digits only, as the PowerShell Gallery wants it). -->
+    <ModuleVersion>$([System.Text.RegularExpressions.Regex]::Replace('$(Version)', '[-+].*$', ''))</ModuleVersion>
+    <ModulePrerelease>$([System.Text.RegularExpressions.Regex]::Replace($([System.Text.RegularExpressions.Regex]::Replace('$(Version)', '^[^-+]*-?([^+]*).*$', '$1')), '[^A-Za-z0-9]', ''))</ModulePrerelease>
+    <!-- The laid-out module goes in the package too (module/): what fosrest copies beside the modules it builds against packages. -->
+    <!-- NU5100: the module's DLLs are there to be copied, not referenced (lib/ has the reference). -->
+    <NoWarn>$(NoWarn);NU5100</NoWarn>
+    <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackModuleLayout</TargetsForTfmSpecificContentInPackage>
   </PropertyGroup>
 
   <ItemGroup>
@@ -33,7 +41,13 @@
     <!-- Get-Help text, written by `fosrest help-file` (tools/Update-EngineHelp.ps1) and kept beside this project. -->
     <Copy SourceFiles="$(MSBuildProjectDirectory)\en-US\$(AssemblyName).dll-Help.xml" DestinationFolder="$(ModuleOutputDir)\en-US" SkipUnchangedFiles="true" Condition="Exists('$(MSBuildProjectDirectory)\en-US\$(AssemblyName).dll-Help.xml')" />
     <WriteLinesToFile File="$(ModuleOutputDir)\$(ModuleName).psd1"
-                      Lines="$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\FosRest.Engine.psd1').Replace('{{Version}}', '$(Version)'))"
+                      Lines="$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)\FosRest.Engine.psd1').Replace('{{ModuleVersion}}', '$(ModuleVersion)').Replace('{{Prerelease}}', '$(ModulePrerelease)'))"
                       Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="utf-8" />
+  </Target>
+
+  <Target Name="PackModuleLayout" DependsOnTargets="LayoutModule">
+    <ItemGroup>
+      <TfmSpecificPackageFile Include="$(ModuleOutputDir)\**\*" PackagePath="module\%(RecursiveDir)" />
+    </ItemGroup>
   </Target>
 </Project>
