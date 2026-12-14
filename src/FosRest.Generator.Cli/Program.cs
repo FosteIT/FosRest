@@ -16,6 +16,7 @@ internal static class Program
           fosrest draft <product.json> [options]     draft resource configs only (out/ResourceConfig)
           fosrest generate <product.json> [options]  generate and compile from out/ResourceConfig as it is (hand-edited configs)
           fosrest help-file <module.dll> [--out <dir>]  write Get-Help text (MAML) for a binary module's cmdlets (default: en-US/ beside it)
+        """ + "\n" + ScriptCommands.Usage + "\n" + """
 
         Output (under --out): ResourceConfig/ drafted configs, src/ generated projects, modules/ importable PowerShell
         modules (with FosRest.Engine), packages/ client NuGet packages (with --pack).
@@ -48,6 +49,19 @@ internal static class Program
             var (file, cmdlets) = Help.MamlHelpWriter.Write(assembly, outDir);
             Console.WriteLine($"Help for {cmdlets} cmdlet(s): {file}");
             return 0;
+        }
+
+        if (args.Length >= 2 && args[0] is "test" or "install")
+        {
+            try
+            {
+                return args[0] == "test" ? ScriptCommands.Test(args[1..]) : ScriptCommands.Install(args[1..]);
+            }
+            catch (Exception ex) when (ex is IOException or ArgumentException or InvalidOperationException)
+            {
+                Console.Error.WriteLine($"fosrest: {ex.Message}");
+                return 2;
+            }
         }
 
         if (args.Length < 2 || args[0] is "-h" or "--help" or "help")

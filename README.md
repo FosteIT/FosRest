@@ -61,6 +61,10 @@ Changes from the PowerShell engine:
   don't send gets a cmdlet too - actions (`/incidents/id/{id}/archive` → `Invoke-FosTOPdeskIncidentArchive -Id`, `/reject`
   → `Deny-...`, `/copy` → `Copy-...`), uploads, links, a PATCH beside a PUT (`Update-...`). On the client:
   `client.Operations.InvokeIncidentArchiveAsync(...)`. `"Operations"` in a source's `verbs` switches them like a verb.
+- `fosrest test <out>` calls every cmdlet of a build's modules against a fake API on localhost and checks each request
+  (method, path, credential, body); `fosrest install <out/modules>` installs built modules into your PowerShell module
+  folder. Both are PowerShell scripts that ship with the tool (`src/FosRest.Generator.Cli/scripts`), run with `pwsh`, so
+  a module repository needs no copy of its own. `tools/build-all.ps1` builds every `Fos.*` family beside the checkout.
 - `fosrest build --verbs <Get,New,Set,Remove,Operations|*>` overrides every source's verbs, so a product kept read-only
   can still be built with its writes into another folder.
 - File uploads: a request body can be a `FosRestMultipartBody` of fields and `FosRestFile`s (bytes, a stream, or a path read
