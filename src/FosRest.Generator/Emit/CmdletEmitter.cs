@@ -488,33 +488,74 @@ internal static partial class CmdletEmitter
             var connect = $"Connect-{m.Prefix}{engine}";
             var config = m.EngineDefinitions.FirstOrDefault(d => string.Equals(d.Name, engine, StringComparison.OrdinalIgnoreCase))
                 ?? FosRest.Engine.BuiltInEngines.All.FirstOrDefault(d => string.Equals(d.Name, engine, StringComparison.OrdinalIgnoreCase));
-            var hostless = config?.BaseUrl.Contains('{') == true;
+            var hostless = config is not null && Hostless(config.BaseUrl);
             var baseUrl = hostless ? " -BaseUrl https://yourcompany.example.com" : "";
             // Microsoft's sign-in (Entra ID) for a person: the browser, a device code or an app's secret, as parameter sets.
             var entra = config is not null && IsEntra(config);
             var environment = config?.BaseUrl.Contains("{Environment}", StringComparison.OrdinalIgnoreCase) == true ? " -Environment Production" : "";
-            var signIn = config?.AuthScheme switch
+            var disconnect = $"Disconnect-{m.Prefix}{engine}";
+            (string, string) SignIn(FosRest.Engine.AuthScheme? scheme) => scheme switch
             {
                 FosRest.Engine.AuthScheme.Basic => ($"{connect}{baseUrl} -Credential (Get-Credential)", "Signs in with a user name and password (or an application password)."),
-                FosRest.Engine.AuthScheme.JsonRpcLogin => ($"{connect}{baseUrl} -Credential (Get-Credential)", "Signs in with a user name and password; Disconnect-" + $"{m.Prefix}{engine} logs out."),
+                FosRest.Engine.AuthScheme.JsonRpcLogin => ($"{connect}{baseUrl} -Credential (Get-Credential)", $"Signs in with a user name and password; {disconnect} logs out."),
                 FosRest.Engine.AuthScheme.OAuth2Password => ($"{connect}{baseUrl} -Credential (Get-Credential) -ClientId <client id>", "Signs in with an API user's name and password."),
                 FosRest.Engine.AuthScheme.ApiKey => ($"{connect}{baseUrl} -ApiKey $env:API_KEY", "Signs in with an API key."),
                 FosRest.Engine.AuthScheme.OAuth2ClientCredentials => ($"{connect}{baseUrl} -TenantId <tenant> -ClientId <app id> -ClientSecret (Read-Host -AsSecureString)", "Signs in as an app registration."),
-                _ when entra => ($"{connect}{environment}", "Signs you in in the browser - with no app registration of your own - and remembers the sign-in until Disconnect-" + $"{m.Prefix}{engine}."),
+                _ when entra => ($"{connect}{environment}", $"Signs you in in the browser - with no app registration of your own - and remembers the sign-in until {disconnect}."),
                 FosRest.Engine.AuthScheme.OAuth2RefreshToken or FosRest.Engine.AuthScheme.OAuth2DeviceCode or FosRest.Engine.AuthScheme.OAuth2Interactive =>
                     ($"{connect}{baseUrl} -ClientId <app id>", "Signs in in the browser, or with a device code where there is none."),
                 _ => ($"{connect}{baseUrl}", "Connects."),
             };
+            // The parameters the engine's sign-in methods take, or null: the full set (ConnectSessionCmdletBase) for the rest.
+            var parameters = entra || config is null ? null : ConnectParameters(config);
+            var schemes = config is null ? [] : new[] { config.AuthScheme }.Concat(config.OtherAuthSchemes).Distinct().ToList();
+            List<(string, string)> connectExamples = entra
+                ? [SignIn(config?.AuthScheme),
+                   ($"{connect}{environment} -UseDeviceCode", "Signs in with a device code: a code to enter in a browser anywhere, for SSH sessions and other places without one."),
+                   ($"{connect}{environment} -TenantId <tenant> -ClientId <app id> -ClientSecret (Read-Host -AsSecureString)", "Signs in as an app registration, with no person: for scripts that run unattended.")]
+                : parameters is null ? [SignIn(config?.AuthScheme)]
+                : [.. schemes.Select(s => SignIn(s))];
+            if (!entra) connectExamples.Add((SignIn(config?.AuthScheme).Item1 + (hostless ? " -SkipCertificateCheck" : "") + " -PassThru",
+                hostless ? "Connects to a device on a self-signed certificate, and shows the session (without secrets)." : "Connects and shows the session (without secrets)."));
             w.Line().CmdletDoc($"Signs in to {engine}, so this module's cmdlets need no credentials of their own.",
-                [$"Keeps one {engine} session for this process; every {m.ModuleName} cmdlet uses it until Disconnect-{m.Prefix}{engine}. OAuth2 sessions refresh their token silently before it expires." +
-                 (hostless ? $" {engine} has no fixed host, so -BaseUrl names yours." : "")],
-                entra
-                    ? [signIn,
-                       ($"{connect}{environment} -UseDeviceCode", "Signs in with a device code: a code to enter in a browser anywhere, for SSH sessions and other places without one."),
-                       ($"{connect}{environment} -TenantId <tenant> -ClientId <app id> -ClientSecret (Read-Host -AsSecureString)", "Signs in as an app registration, with no person: for scripts that run unattended.")]
-                    : [signIn, ($"{connect}{baseUrl} -PassThru", "Connects and shows the session (without secrets).")]);
-            w.Line($"[Cmdlet(VerbsCommunications.Connect, {noun}{(entra ? ", DefaultParameterSetName = \"Interactive\"" : "")})]").Line("[OutputType(typeof(SessionInfo))]");
-            w.Line($"public sealed class Connect{id}Command : {(entra ? "EntraConnectCmdletBase" : "ConnectSessionCmdletBase")} {{ protected override string TargetEngine => {literal}; }}");
+                [$"Keeps one {engine} session for this process; every {m.ModuleName} cmdlet uses it until {disconnect}. OAuth2 sessions refresh their token silently before it expires." +
+                 (hostless ? $" {engine} has no fixed host, so -BaseUrl names yours." : "") +
+                 (parameters is null || entra ? "" : $" For a sign-in this cmdlet doesn't take, Connect-FosRestSession -Engine {engine} takes every one.")],
+                connectExamples);
+            var defaultSet = entra ? "Interactive" : parameters is not null && schemes.Count > 1 ? schemes[0].ToString() : null;
+            w.Line($"[Cmdlet(VerbsCommunications.Connect, {noun}{(defaultSet is null ? "" : $", DefaultParameterSetName = {Naming.Literal(defaultSet)}")})]").Line("[OutputType(typeof(SessionInfo))]");
+            if (parameters is null)
+            {
+                w.Line($"public sealed class Connect{id}Command : {(entra ? "EntraConnectCmdletBase" : "ConnectSessionCmdletBase")} {{ protected override string TargetEngine => {literal}; }}");
+            }
+            else
+            {
+                w.Open($"public sealed class Connect{id}Command : ConnectCmdletBase");
+                w.Line($"protected override string TargetEngine => {literal};");
+                foreach (var p in parameters)
+                {
+                    w.Line().Doc($"<para type=\"description\">{Naming.XmlDoc(p.Description)}</para>");
+                    var sets = schemes.Count == 1 || p.Sets.Count == schemes.Count && p.Sets.Values.Distinct().Count() == 1
+                        ? [(Set: (string?)null, Mandatory: p.Sets.Values.First())]
+                        : schemes.Where(p.Sets.ContainsKey).Select(s => (Set: (string?)s.ToString(), Mandatory: p.Sets[s])).ToList();
+                    foreach (var (set, mandatory) in sets)
+                    {
+                        var arguments = new[] { mandatory ? "Mandatory = true" : null, set is null ? null : $"ParameterSetName = {Naming.Literal(set)}" }.OfType<string>().ToList();
+                        w.Line(arguments.Count == 0 ? "[Parameter]" : $"[Parameter({string.Join(", ", arguments)})]");
+                    }
+                    if (p.Type == "PSCredential") w.Line("[Credential]");
+                    w.Line($"public {p.Type}{(p.Type == "SwitchParameter" ? "" : "?")} {p.Name} {{ get; set; }}");
+                }
+                var scheme = schemes.Count == 1
+                    ? $"global::FosRest.Engine.AuthScheme.{schemes[0]}"
+                    : "ParameterSetName switch { " + string.Join(", ", schemes.Skip(1).Select(s => $"{Naming.Literal(s.ToString())} => global::FosRest.Engine.AuthScheme.{s}"))
+                      + $", _ => global::FosRest.Engine.AuthScheme.{schemes[0]} }}";
+                w.Line().Line("protected override ConnectOptions Options() => new()").Line("{");
+                w.Line($"    AuthScheme = {scheme},");
+                foreach (var p in parameters) w.Line($"    {p.Option},");
+                w.Line("};");
+                w.Close();
+            }
 
             w.Line().CmdletDoc($"Ends the {engine} session.", [$"Forgets the session {connect} made; {m.ModuleName} cmdlets need a new one after this."],
                 [($"Disconnect-{m.Prefix}{engine}", "Ends the session.")]);
@@ -528,6 +569,81 @@ internal static partial class CmdletEmitter
             w.Line($"public sealed class Invoke{id}RequestCommand : InvokeRequestCmdletBase {{ protected override string TargetEngine => {literal}; }}");
         }
         return w.ToString();
+    }
+
+    /// <summary>A parameter of a generated Connect: the sign-in methods (parameter sets) taking it, and whether each needs it.</summary>
+    internal sealed record ConnectParameter(string Name, string Type, string Description, Dictionary<FosRest.Engine.AuthScheme, bool> Sets, string Option);
+
+    /// <summary>
+    /// What a Connect takes for its engine's sign-in methods - <see cref="FosRest.Engine.EngineConfig.AuthScheme"/> and
+    /// <see cref="FosRest.Engine.EngineConfig.OtherAuthSchemes"/>, a parameter set each - and its base URL: -BaseUrl when the
+    /// host is a placeholder (with -SkipCertificateCheck, for a device's self-signed certificate), -TenantId and -Environment
+    /// for theirs. Null when a method is one a person signs in to without Entra ID, or a plugin: the full set then.
+    /// </summary>
+    internal static List<ConnectParameter>? ConnectParameters(FosRest.Engine.EngineConfig config)
+    {
+        var schemes = new[] { config.AuthScheme }.Concat(config.OtherAuthSchemes).Distinct().ToList();
+        var parameters = new List<ConnectParameter>();
+        void Add(FosRest.Engine.AuthScheme? scheme, bool mandatory, string name, string type, string description, string option)
+        {
+            var p = parameters.Find(p => p.Name == name);
+            if (p is null) parameters.Add(p = new ConnectParameter(name, type, description, new(), option));
+            foreach (var s in scheme is { } one ? new List<FosRest.Engine.AuthScheme> { one } : schemes) p.Sets[s] = mandatory || p.Sets.GetValueOrDefault(s);
+        }
+
+        var credential = "Username = Credential?.UserName, Password = Credential?.GetNetworkCredential().Password";
+        foreach (var scheme in schemes)
+        {
+            switch (scheme)
+            {
+                case FosRest.Engine.AuthScheme.None:
+                    break;
+                case FosRest.Engine.AuthScheme.ApiKey:
+                    Add(scheme, true, "ApiKey", "string", $"The {config.Name} API key.", "ApiKey = ApiKey");
+                    break;
+                case FosRest.Engine.AuthScheme.Basic:
+                case FosRest.Engine.AuthScheme.JsonRpcLogin:
+                case FosRest.Engine.AuthScheme.OAuth2Password:
+                    Add(scheme, true, "Credential", "PSCredential", "The user name and password to sign in with: -Credential <name> asks for the password.", credential);
+                    if (scheme == FosRest.Engine.AuthScheme.OAuth2Password)
+                        Add(scheme, config.DefaultClientId is null, "ClientId", "string", config.DefaultClientId is { } fixedClient ? $"The OAuth2 client ID the API user signs in to; {fixedClient} when not given." : "The OAuth2 client ID the API user signs in to.", "ClientId = ClientId");
+                    break;
+                case FosRest.Engine.AuthScheme.OAuth2ClientCredentials:
+                    if (config.TokenUrl?.Contains("{TenantId}", StringComparison.OrdinalIgnoreCase) == true)
+                        Add(scheme, true, "TenantId", "string", "The tenant the app registration is in.", "TenantId = TenantId");
+                    Add(scheme, true, "ClientId", "string", "The app registration (client) ID.", "ClientId = ClientId");
+                    Add(scheme, true, "ClientSecret", "global::System.Security.SecureString", "The app registration's client secret.", "ClientSecret = Plain(ClientSecret)");
+                    Add(scheme, false, "Scope", "string", "The permissions to ask for, instead of the engine's default.", "Scope = Scope");
+                    break;
+                default:
+                    return null;
+            }
+        }
+
+        // Two methods taking the same parameters couldn't be told apart.
+        var signatures = schemes.Select(s => string.Join(",", parameters.Where(p => p.Sets.GetValueOrDefault(s)).Select(p => p.Name))).ToList();
+        if (signatures.Distinct().Count() < signatures.Count)
+            throw new InvalidOperationException($"Engine '{config.Name}': auth schemes {string.Join(", ", schemes)} need different parameters to be told apart, and two take the same.");
+
+        if (Hostless(config.BaseUrl))
+        {
+            Add(null, true, "BaseUrl", "string", $"The {config.Name} URL, e.g. https://{config.Name.ToLowerInvariant()}.example.com.", "BaseUrl = BaseUrl");
+            Add(null, false, "SkipCertificateCheck", "SwitchParameter", "Don't validate the TLS certificate, for a device on a self-signed one, e.g. reached on its local address.", "SkipCertificateCheck = SkipCertificateCheck");
+        }
+        if (config.BaseUrl.Contains("{TenantId}", StringComparison.OrdinalIgnoreCase))
+            Add(null, true, "TenantId", "string", "Your tenant: fills {TenantId} in the base URL.", "TenantId = TenantId");
+        if (config.BaseUrl.Contains("{Environment}", StringComparison.OrdinalIgnoreCase))
+            Add(null, true, "Environment", "string", "Fills {Environment} in the base URL.", "Environment = Environment");
+        return parameters;
+    }
+
+    /// <summary>The base URL's host is a placeholder - <c>https://{fortimanager}</c>: every session names its own.</summary>
+    internal static bool Hostless(string baseUrl)
+    {
+        var start = baseUrl.IndexOf("://", StringComparison.Ordinal);
+        var host = start < 0 ? baseUrl : baseUrl[(start + 3)..];
+        var slash = host.IndexOf('/');
+        return (slash < 0 ? host : host[..slash]).Contains('{');
     }
 
     /// <summary>

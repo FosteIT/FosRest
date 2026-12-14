@@ -174,6 +174,11 @@ public sealed record EngineConfig
     public bool SkipCertificateCheck { get; init; }
     /// <summary>How a credential is obtained when a connect call names no scheme.</summary>
     public AuthScheme AuthScheme { get; init; } = AuthScheme.None;
+    /// <summary>
+    /// The schemes a connect may name besides <see cref="AuthScheme"/>: FortiManager's API key and FortiCloud sign-in next to
+    /// its own login. A generated Connect cmdlet gets a parameter set for each.
+    /// </summary>
+    public IReadOnlyList<AuthScheme> OtherAuthSchemes { get; init; } = [];
     /// <summary>OAuth2 token endpoint. May contain <c>{TenantId}</c>.</summary>
     public string? TokenUrl { get; init; }
     /// <summary>Token requests send their fields as a JSON object rather than a form (FortiCloud's IAM).</summary>
@@ -191,7 +196,8 @@ public sealed record EngineConfig
     /// <summary>
     /// The public client a person signs in as when a connect names no client ID and the engine has no
     /// <see cref="AppRegistration"/>: Microsoft's own apps every tenant has, e.g. Microsoft Graph Command Line Tools
-    /// (<c>14d82eec-204b-4c2f-b7e8-296a70dab67e</c>) for Graph.
+    /// (<c>14d82eec-204b-4c2f-b7e8-296a70dab67e</c>) for Graph. For <see cref="AuthScheme.OAuth2Password"/>, the client an
+    /// API user signs in to when a connect names none: FortiCloud's <c>fortiztp</c>.
     /// </summary>
     public string? DefaultClientId { get; init; }
 

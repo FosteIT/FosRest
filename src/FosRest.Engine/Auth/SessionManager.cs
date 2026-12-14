@@ -244,6 +244,12 @@ public sealed class SessionManager
                 break;
 
             case AuthScheme.OAuth2Password:
+                // An API user signs in to a client the service fixes (FortiCloud's fortiztp): the engine's, when none is named.
+                if (string.IsNullOrEmpty(options.ClientId) && config.DefaultClientId is { } fixedClient)
+                {
+                    options = options.MemberwiseCloneOptions();
+                    options.ClientId = fixedClient;
+                }
                 if (r.TokenUrl is null || string.IsNullOrEmpty(options.ClientId) || string.IsNullOrEmpty(options.Username) || options.Password is null)
                     throw new ArgumentException("A token URL, client ID, username and password are required for auth scheme 'OAuth2Password'.");
                 FillOAuth2(session, r, options, config);

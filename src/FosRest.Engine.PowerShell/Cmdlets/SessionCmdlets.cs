@@ -111,6 +111,32 @@ public abstract class ConnectSessionCmdletBase : CredentialCmdletBase
 }
 
 /// <summary>
+/// For generated <c>Connect-&lt;Prefix&gt;&lt;Engine&gt;</c> cmdlets that declare only the parameters their engine's sign-in
+/// methods take - an API key, a credential, a client ID - each method a parameter set. The cmdlet turns them into the
+/// connect's options; this connects and keeps the session. Connect-FosRestSession takes everything, for what they don't.
+/// </summary>
+public abstract class ConnectCmdletBase : AsyncPSCmdlet
+{
+    /// <summary>The engine to connect.</summary>
+    protected abstract string TargetEngine { get; }
+
+    /// <summary>The connect's options, from the cmdlet's parameters.</summary>
+    protected abstract ConnectOptions Options();
+
+    /// <summary><para type="description">Return the session (without secrets).</para></summary>
+    [Parameter] public SwitchParameter PassThru { get; set; }
+
+    protected override async Task ProcessRecordAsync()
+    {
+        var session = await FosRest.Sessions.ConnectAsync(TargetEngine, Options(), EngineHost, CancellationToken);
+        if (PassThru) WriteObject(session);
+    }
+
+    /// <summary>A secure string's text, for the connect's options.</summary>
+    protected static string? Plain(SecureString? value) => value is null ? null : new NetworkCredential(string.Empty, value).Password;
+}
+
+/// <summary>
 /// Connect for Microsoft APIs (Entra ID sign-in), for generated <c>Connect-&lt;Prefix&gt;&lt;Engine&gt;</c> cmdlets: three ways in,
 /// as parameter sets - a person in the browser (the default), a person with a device code (-UseDeviceCode), or an app with
 /// its secret (-ClientSecret) - plus a refresh token you already have.

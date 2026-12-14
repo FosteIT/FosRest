@@ -202,6 +202,46 @@ public class ModuleTests(ApiFixture api) : IClassFixture<ApiFixture>
     }
 
     [Fact]
+    public void A_generated_connect_takes_only_its_sign_in_methods_parameters()
+    {
+        // As the generator writes one: an API key or a credential, a parameter set each.
+        var name = Unique("Conn");
+        var result = Run($$"""
+            Register-FosRestEngine -Name {{name}} -BaseUrl $Base -AuthScheme ApiKey -AuthHeaderValueTemplate 'Key {0}'
+            Add-Type -ReferencedAssemblies ([FosRest.Engine.PowerShell.PSJson].Assembly.Location), ([FosRest.Engine.EngineConfig].Assembly.Location), ([psobject].Assembly.Location), ([System.Net.NetworkCredential].Assembly.Location) -IgnoreWarnings -TypeDefinition @'
+            using System.Management.Automation;
+            using FosRest.Engine;
+            using FosRest.Engine.PowerShell.Cmdlets;
+            [Cmdlet(VerbsCommunications.Connect, "{{name}}", DefaultParameterSetName = "ApiKey")]
+            public sealed class Connect{{name}}Command : ConnectCmdletBase
+            {
+                protected override string TargetEngine => "{{name}}";
+                [Parameter(Mandatory = true, ParameterSetName = "ApiKey")] public string ApiKey { get; set; }
+                [Parameter(Mandatory = true, ParameterSetName = "Basic")] [Credential] public PSCredential Credential { get; set; }
+                [Parameter] public string BaseUrl { get; set; }
+                protected override ConnectOptions Options() => new()
+                {
+                    AuthScheme = ParameterSetName switch { "Basic" => global::FosRest.Engine.AuthScheme.Basic, _ => global::FosRest.Engine.AuthScheme.ApiKey },
+                    ApiKey = ApiKey,
+                    Username = Credential?.UserName, Password = Credential?.GetNetworkCredential().Password,
+                    BaseUrl = BaseUrl,
+                };
+            }
+            '@ -PassThru | Select-Object -First 1 | ForEach-Object { Import-Module -Assembly $_.Assembly }
+            $command = Get-Command Connect-{{name}}
+            @($command.Parameters.Keys | Where-Object { $_ -notin [System.Management.Automation.PSCmdlet]::CommonParameters -and $_ -notin [System.Management.Automation.PSCmdlet]::OptionalCommonParameters }) -join ','
+            @($command.ParameterSets.Name) -join ','
+            (Connect-{{name}} -ApiKey 'k1' -PassThru).AuthScheme.ToString()
+            (Invoke-FosRestRequest -Engine {{name}} -Get -Resource whoami).auth
+            (Connect-{{name}} -Credential ([pscredential]::new('bob', (ConvertTo-SecureString 'pw' -AsPlainText -Force))) -PassThru).AuthScheme.ToString()
+            (Invoke-FosRestRequest -Engine {{name}} -Get -Resource whoami).auth
+            """);
+        Assert.Equal(
+            ["ApiKey,Credential,BaseUrl,PassThru", "ApiKey,Basic", "ApiKey", "Key k1", "Basic", "Key " + Convert.ToBase64String("bob:pw"u8.ToArray())],
+            result.Output.Select(o => o.BaseObject));
+    }
+
+    [Fact]
     public void Failed_get_warns_and_failed_post_throws()
     {
         var name = Unique("Err");

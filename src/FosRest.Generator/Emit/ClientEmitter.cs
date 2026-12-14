@@ -298,6 +298,7 @@ internal static class ClientEmitter
             {
                 (IEnumerable<string> a, IEnumerable<string> b) => a.SequenceEqual(b),
                 (IEnumerable<long> a, IEnumerable<long> b) => a.SequenceEqual(b),
+                (IEnumerable<FosRest.Engine.AuthScheme> a, IEnumerable<FosRest.Engine.AuthScheme> b) => a.SequenceEqual(b),
                 (IReadOnlyDictionary<string, string> a, IReadOnlyDictionary<string, string> b) => a.Count == b.Count && a.All(kv => b.TryGetValue(kv.Key, out var v) && v == kv.Value),
                 (System.Text.Json.Nodes.JsonNode a, System.Text.Json.Nodes.JsonNode b) => System.Text.Json.Nodes.JsonNode.DeepEquals(a, b),
                 _ => Equals(current, standard),
@@ -317,6 +318,7 @@ internal static class ClientEmitter
         Enum en => $"global::{en.GetType().FullName}.{en}",
         IEnumerable<string> list => "[" + string.Join(", ", list.Select(Naming.Literal)) + "]",
         IEnumerable<long> list => "[" + string.Join(", ", list.Select(l => l.ToString(System.Globalization.CultureInfo.InvariantCulture) + "L")) + "]",
+        IEnumerable<FosRest.Engine.AuthScheme> list => "[" + string.Join(", ", list.Select(s => $"global::{typeof(FosRest.Engine.AuthScheme).FullName}.{s}")) + "]",
         IReadOnlyDictionary<string, string> map => "new global::System.Collections.Generic.Dictionary<string, string>(global::System.StringComparer.OrdinalIgnoreCase) { "
             + string.Join(", ", map.Select(kv => $"[{Naming.Literal(kv.Key)}] = {Naming.Literal(kv.Value)}")) + " }",
         // JsonNode.Parse reads JSON without reflection: still fine trimmed or AOT-compiled.

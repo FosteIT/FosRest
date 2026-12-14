@@ -89,6 +89,11 @@ Changes from the PowerShell engine:
   `ConvertTo-Json` keeps the class's names. Filters and other query values still take the API's names.
 - Unions: an answer that is one of several object shapes (`oneOf`/`anyOf`, like Cloudflare's DNS record of each record
   type) is one model with the properties of them all - a property the alternatives type differently is JSON.
+- A module's `Connect-Fos<Engine>` takes only what its engine's sign-in needs: `Connect-FosMeraki -ApiKey`,
+  `Connect-FosTOPdesk -BaseUrl -Credential`. `-BaseUrl` is there (and mandatory) when the host is a placeholder, with
+  `-SkipCertificateCheck` for a device's own certificate. An engine's `"otherAuthSchemes"` are parameter sets beside its
+  `authScheme`: `Connect-FosFortiManager` takes `-Credential`, `-ApiKey`, or `-Credential -ClientId` for FortiManager
+  Cloud. `-Credential` replaces `-Username`/`-Password`. `Connect-FosRestSession -Engine` still takes everything.
 - ASP.NET Core and other hosts: `FosRest.Extensions.DependencyInjection` gives every generated client named connections -
   one host and account each, so one app can serve one TOPdesk or a TOPdesk per customer:
 

@@ -67,6 +67,61 @@ public class EmitTests
         Assert.False(CmdletEmitter.IsEntra(new FosRest.Engine.EngineConfig { Name = "Forti", BaseUrl = "https://x", AuthScheme = FosRest.Engine.AuthScheme.OAuth2Password, TokenUrl = "https://customerapiauth.fortinet.com/api/v1/oauth/token/" }));
     }
 
+    private static string ConnectOf(FosRest.Engine.EngineConfig engine)
+    {
+        var product = new ProductDefinition { Name = "Test", Engine = new EngineReference(engine.Name, engine), Sources = [] };
+        var code = CmdletEmitter.Engines(ModuleModel.Create(product, $"Fos.{engine.Name}", [Config($"{engine.Name}Thing", engine.Name)]));
+        // From its help (the examples) to the Disconnect.
+        var start = code.LastIndexOf("/// <summary>", code.IndexOf("[Cmdlet(VerbsCommunications.Connect", StringComparison.Ordinal), StringComparison.Ordinal);
+        return code[start..code.IndexOf("[Cmdlet(VerbsCommunications.Disconnect", start, StringComparison.Ordinal)].ReplaceLineEndings("\n");
+    }
+
+    [Fact]
+    public void Connect_takes_only_what_the_engines_sign_in_needs()
+    {
+        var meraki = ConnectOf(new FosRest.Engine.EngineConfig { Name = "Meraki", BaseUrl = "https://api.meraki.com", AuthScheme = FosRest.Engine.AuthScheme.ApiKey });
+        Assert.Contains(": ConnectCmdletBase", meraki);
+        Assert.Contains("[Parameter(Mandatory = true)]\n    public string? ApiKey", meraki);
+        Assert.Contains("AuthScheme = global::FosRest.Engine.AuthScheme.ApiKey,", meraki);
+        foreach (var absent in new[] { "BaseUrl {", "SkipCertificateCheck {", "Credential {", "ClientId {", "DefaultParameterSetName" })
+            Assert.DoesNotContain(absent, meraki);
+
+        // A host of its own: -BaseUrl, which it needs, and -SkipCertificateCheck. A credential rather than a name and password.
+        var topdesk = ConnectOf(new FosRest.Engine.EngineConfig { Name = "TOPdesk", BaseUrl = "https://{topdesk_host}", AuthScheme = FosRest.Engine.AuthScheme.Basic });
+        Assert.Contains("public string? BaseUrl", topdesk);
+        Assert.Contains("[Credential]", topdesk);
+        Assert.Contains("public SwitchParameter SkipCertificateCheck", topdesk);
+        Assert.Contains("Username = Credential?.UserName, Password = Credential?.GetNetworkCredential().Password", topdesk);
+        Assert.DoesNotContain("Username {", topdesk);
+        Assert.DoesNotContain("ApiKey {", topdesk);
+    }
+
+    [Fact]
+    public void Connect_has_a_parameter_set_for_each_sign_in_method()
+    {
+        var fmg = ConnectOf(new FosRest.Engine.EngineConfig
+        {
+            Name = "FortiManager", BaseUrl = "https://{fortimanager}", AuthScheme = FosRest.Engine.AuthScheme.JsonRpcLogin,
+            OtherAuthSchemes = [FosRest.Engine.AuthScheme.ApiKey, FosRest.Engine.AuthScheme.OAuth2Password],
+        });
+        Assert.Contains("DefaultParameterSetName = \"JsonRpcLogin\"", fmg);
+        Assert.Contains("[Parameter(Mandatory = true, ParameterSetName = \"ApiKey\")]", fmg);
+        Assert.Contains("[Parameter(Mandatory = true, ParameterSetName = \"JsonRpcLogin\")]", fmg);
+        Assert.Contains("[Parameter(Mandatory = true, ParameterSetName = \"OAuth2Password\")]", fmg);
+        Assert.Contains("ParameterSetName switch { \"ApiKey\" => global::FosRest.Engine.AuthScheme.ApiKey, \"OAuth2Password\" => global::FosRest.Engine.AuthScheme.OAuth2Password, _ => global::FosRest.Engine.AuthScheme.JsonRpcLogin }", fmg);
+        Assert.Contains("-ApiKey $env:API_KEY", fmg);
+        // In every set, needed by every one: one attribute.
+        Assert.Contains("[Parameter(Mandatory = true)]\n    public string? BaseUrl", fmg);
+
+        // Two methods taking the same parameters couldn't be told apart.
+        Assert.Throws<InvalidOperationException>(() => ConnectOf(new FosRest.Engine.EngineConfig
+        {
+            Name = "X", BaseUrl = "https://x", AuthScheme = FosRest.Engine.AuthScheme.Basic, OtherAuthSchemes = [FosRest.Engine.AuthScheme.JsonRpcLogin],
+        }));
+        // A plugin's sign-in takes what the plugin wants: every parameter.
+        Assert.Contains(": ConnectSessionCmdletBase", ConnectOf(new FosRest.Engine.EngineConfig { Name = "X", BaseUrl = "https://x", AuthScheme = FosRest.Engine.AuthScheme.Custom }));
+    }
+
     [Fact]
     public void Legacy_PS_module_names_still_map_to_a_client()
     {
