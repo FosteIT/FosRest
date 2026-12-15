@@ -1,8 +1,12 @@
 # C# generator vs. PowerShell generator: Microsoft modules
 
 How the C# rebuild was checked against the PowerShell generator it replaces, on Microsoft Graph v1.0 and ten Azure
-services (resources, storage, compute, network, keyvault, web, sql, monitor, authorization, containerservice). Run
-it again with `./tools/Compare-Microsoft.ps1 -RunOldBuilds`; the reports land in `artifacts/compare/`.
+services (resources, storage, compute, network, keyvault, web, sql, monitor, authorization, containerservice).
+
+This is a record. The PowerShell generator and the comparison tools (`tools/Compare-Microsoft.ps1`,
+`tools/FosRest.Compare`, `tools/FosRest.CompareModules`, `tools/baseline-builds`, `tools/compare-products`) were removed
+once the C# rebuild replaced it. Commit `62e5a8e` is the last one that has them, if the comparison ever needs running
+again.
 
 ## What was compared
 

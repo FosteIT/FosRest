@@ -6,16 +6,9 @@
 ## Packages
 *.nupkg
 
-# Specs downloaded by Resolve-FosRestSpecSource, cached under their hash
+# The old PowerShell generator's spec cache and drafted resource configs, if a checkout still has them on disk
 FosRest/.cache/
-
-# Resource configs drafted here by hand (a FosRest.Modules family drafts its own, beside its build.ps1)
-FosRest/ResourceConfig/*.[Jj]son
-FosRest/ResourceConfig/*/*.[Jj]son
-
-# Self-healing loader bundles (see Get-FosRestModulePsm1Content) — derived from Public/Private and
-# rebuilt whenever stale
-.bundle/
+FosRest/ResourceConfig/
 
 ## .NET build output (artifacts/ holds the laid-out PowerShell modules and .nupkg files)
 bin/
@@ -23,9 +16,3 @@ obj/
 artifacts/
 TestResults/
 
-## What the PowerShell generator's baseline builds write (tools/baseline-builds, run by Compare-Microsoft.ps1 -RunOldBuilds)
-tools/baseline-builds/*/out/
-tools/baseline-builds/*/api-docs/
-tools/baseline-builds/*/ResourceConfig/
-tools/baseline-builds/*/.cache/
-tools/baseline-builds/*/build-log.txt
