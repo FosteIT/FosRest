@@ -14,7 +14,7 @@
     <Version>0.3.0</Version>
     <Authors>Birk Føste</Authors>
     <Company>Foste IT ApS</Company>
-    <Copyright>Copyright (c) 2026 Birk Føste</Copyright>
+    <Copyright>Copyright (c) 2026 Foste IT ApS</Copyright>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <PackageTags>fosrest;rest;api;openapi;powershell;codegen</PackageTags>
     <!-- No project or repository URL while the repository is private: a link there is a 404 to everyone else. -->
