@@ -83,8 +83,11 @@ public class EmitTests
         Assert.Contains(": ConnectCmdletBase", meraki);
         Assert.Contains("[Parameter(Mandatory = true)]\n    public string? ApiKey", meraki);
         Assert.Contains("AuthScheme = global::FosRest.Engine.AuthScheme.ApiKey,", meraki);
-        foreach (var absent in new[] { "BaseUrl {", "SkipCertificateCheck {", "Credential {", "ClientId {", "DefaultParameterSetName" })
+        foreach (var absent in new[] { "SkipCertificateCheck {", "Credential {", "ClientId {", "DefaultParameterSetName" })
             Assert.DoesNotContain(absent, meraki);
+        // A fixed host can still be another: a region's (api.meraki.cn), when asked for.
+        Assert.Contains("[Parameter]\n    public string? BaseUrl", meraki);
+        Assert.Contains("BaseUrl = BaseUrl", meraki);
 
         // A host of its own: -BaseUrl, which it needs, and -SkipCertificateCheck. A credential rather than a name and password.
         var topdesk = ConnectOf(new FosRest.Engine.EngineConfig { Name = "TOPdesk", BaseUrl = "https://{topdesk_host}", AuthScheme = FosRest.Engine.AuthScheme.Basic });

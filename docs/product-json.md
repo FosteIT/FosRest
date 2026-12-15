@@ -50,7 +50,7 @@ gets its own `Connect-` cmdlet.
 | Property | Default | |
 |---|---|---|
 | `name` | required | What requests, sessions and cmdlets call it: `Connect-Fos<Name>`. |
-| `baseUrl` | required | Resource paths go below it. A placeholder host (`https://{host}`) means every session names its own: `Connect` then has a mandatory `-BaseUrl`. `{TenantId}` and `{Environment}` are filled by `Connect -TenantId -Environment`. |
+| `baseUrl` | required | Resource paths go below it. A placeholder host (`https://{host}`) means every session names its own: `Connect`'s `-BaseUrl` is then mandatory, and otherwise optional (another region's host). `{TenantId}` and `{Environment}` are filled by `Connect -TenantId -Environment`. |
 | `apiVersionMode` | `None` | `PathSegment` (`{baseUrl}/v1.0/...`) or `QueryParam` (`?api-version=`). |
 | `apiVersionDefault` | | The version requests use when they name none. |
 | `apiVersionRequired` | `false` | Every request must carry a version. |

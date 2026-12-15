@@ -276,9 +276,9 @@ public class SwaggerTopLevelTests
 
 public class NounResolutionTests
 {
-    private static Candidate C(string service, string noun, string version = "2024-01-01", string module = "") => new()
+    private static Candidate C(string service, string noun, string version = "2024-01-01", string module = "", string listPath = "/x") => new()
     {
-        Service = service, Module = module.Length > 0 ? module : $"PS.Azure.{service}", Document = [], SpecLabel = "", ListPath = "/x",
+        Service = service, Module = module.Length > 0 ? module : $"PS.Azure.{service}", Document = [], SpecLabel = "", ListPath = listPath,
         Source = new SourceDefinition { Kind = SourceKind.AzureCatalog }, DefaultNoun = noun, Area = "", ApiVersion = version,
         CollisionNoun = noun.Replace("Azure", "Azure" + service),
     };
@@ -307,5 +307,21 @@ public class NounResolutionTests
         var candidates = new List<Candidate> { C("Compute", "AzureDisk", "2021-01-01"), C("Compute", "AzureDisk", "2025-01-01-preview"), C("Compute", "AzureDisk", "2024-01-01") };
         Assert.Equal("2024-01-01", Assert.Single(ProductDrafter.Deduplicate(candidates)).ApiVersion);
         Assert.Equal("2021-01-01", Assert.Single(ProductDrafter.Deduplicate(candidates, DuplicateNounRule.First)).ApiVersion);
+    }
+
+    [Fact]
+    public void A_resource_on_another_path_left_out_for_its_noun_is_reported()
+    {
+        // Another version of the same path is no loss; another path with the same noun is a resource gone.
+        var losses = new List<SameNounLoss>();
+        var candidates = new List<Candidate>
+        {
+            C("Meraki", "MerakiPort", "2024-01-01", "Fos.Meraki", "/devices/{serial}/switch/ports"),
+            C("Meraki", "MerakiPort", "2023-01-01", "Fos.Meraki", "/devices/{id}/switch/ports/"),
+            C("Meraki", "MerakiPort", "2024-01-01", "Fos.Meraki", "/networks/{networkId}/appliance/ports"),
+        };
+        Assert.Single(ProductDrafter.Deduplicate(candidates, DuplicateNounRule.First, losses));
+        var loss = Assert.Single(losses);
+        Assert.Equal(("/networks/{networkId}/appliance/ports", "/devices/{serial}/switch/ports", "MerakiPort"), (loss.Path, loss.KeptPath, loss.Noun));
     }
 }

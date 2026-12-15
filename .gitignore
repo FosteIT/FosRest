@@ -6,10 +6,6 @@
 ## Packages
 *.nupkg
 
-# The old PowerShell generator's spec cache and drafted resource configs, if a checkout still has them on disk
-FosRest/.cache/
-FosRest/ResourceConfig/
-
 ## .NET build output (artifacts/ holds the laid-out PowerShell modules and .nupkg files)
 bin/
 obj/

@@ -576,9 +576,9 @@ internal static partial class CmdletEmitter
 
     /// <summary>
     /// What a Connect takes for its engine's sign-in methods - <see cref="FosRest.Engine.EngineConfig.AuthScheme"/> and
-    /// <see cref="FosRest.Engine.EngineConfig.OtherAuthSchemes"/>, a parameter set each - and its base URL: -BaseUrl when the
-    /// host is a placeholder (with -SkipCertificateCheck, for a device's self-signed certificate), -TenantId and -Environment
-    /// for theirs. Null when a method is one a person signs in to without Entra ID, or a plugin: the full set then.
+    /// <see cref="FosRest.Engine.EngineConfig.OtherAuthSchemes"/>, a parameter set each - and its base URL: -BaseUrl, mandatory
+    /// when the host is a placeholder (with -SkipCertificateCheck, for a device's self-signed certificate) and optional
+    /// otherwise (another region's host, Meraki's api.meraki.cn), -TenantId and -Environment for theirs. Null when a method is one a person signs in to without Entra ID, or a plugin: the full set then.
     /// </summary>
     internal static List<ConnectParameter>? ConnectParameters(FosRest.Engine.EngineConfig config)
     {
@@ -629,6 +629,10 @@ internal static partial class CmdletEmitter
         {
             Add(null, true, "BaseUrl", "string", $"The {config.Name} URL, e.g. https://{config.Name.ToLowerInvariant()}.example.com.", "BaseUrl = BaseUrl");
             Add(null, false, "SkipCertificateCheck", "SwitchParameter", "Don't validate the TLS certificate, for a device on a self-signed one, e.g. reached on its local address.", "SkipCertificateCheck = SkipCertificateCheck");
+        }
+        else
+        {
+            Add(null, false, "BaseUrl", "string", $"Another URL than {config.BaseUrl}, e.g. another region's.", "BaseUrl = BaseUrl");
         }
         if (config.BaseUrl.Contains("{TenantId}", StringComparison.OrdinalIgnoreCase))
             Add(null, true, "TenantId", "string", "Your tenant: fills {TenantId} in the base URL.", "TenantId = TenantId");

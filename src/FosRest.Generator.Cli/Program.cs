@@ -186,7 +186,8 @@ internal static class Program
 
         Console.WriteLine($"Drafted {result.Modules.Values.Sum(m => m.Count) - result.OperationCount} resource(s){(result.OperationCount > 0 ? $" and {result.OperationCount} operation(s)" : "")} in {result.Modules.Count} module(s) from {result.CandidateCount} candidate(s) " +
             $"in {watch.Elapsed.TotalSeconds:0.0}s: {result.DiscoveryFailures.Count} discovery failure(s), {result.DraftFailures.Count} draft failure(s), " +
-            $"{result.Collisions.Count} noun collision(s) resolved{(result.Models.Count > 0 ? $", {result.Models.Values.Sum(m => m.Count)} model(s)" : "")}.");
+            $"{result.Collisions.Count} noun collision(s) resolved{(result.SameNounLosses.Count > 0 ? $", {result.SameNounLosses.Count} resource(s) left out for a noun another path has" : "")}" +
+            $"{(result.Models.Count > 0 ? $", {result.Models.Values.Sum(m => m.Count)} model(s)" : "")}.");
         foreach (var f in result.DiscoveryFailures.Concat(result.DraftFailures))
             Console.Error.WriteLine($"  failed: {f.Module} {f.Noun} {f.Path}: {f.Error}");
         return result;

@@ -30,8 +30,8 @@ the query string (`authLocation: Query`). See the [product.json reference](produ
 - **A placeholder host** (`"baseUrl": "https://{topdesk_host}"`): every session names its own. `Connect` has a
   mandatory `-BaseUrl` and an optional `-SkipCertificateCheck`, for a device on a self-signed certificate. Skipping the
   check is for that session only.
-- **A fixed host** (`https://api.meraki.com`): `Connect` has no `-BaseUrl`. To use another host for the engine, such as a
-  regional one, connect with `Connect-FosRestSession -Engine Meraki -BaseUrl https://api.meraki.cn -ApiKey $key`.
+- **A fixed host** (`https://api.meraki.com`): `-BaseUrl` is optional, for another host such as a regional one:
+  `Connect-FosMeraki -BaseUrl https://api.meraki.cn -ApiKey $key`.
 - **`{TenantId}` and `{Environment}` in the base URL** (Business Central's
   `https://api.businesscentral.dynamics.com/v2.0/{TenantId}/{Environment}/api`): `Connect` has `-TenantId` and
   `-Environment` to fill them.

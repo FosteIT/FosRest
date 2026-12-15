@@ -82,7 +82,8 @@ Look through the configs before building. The usual adjustments, all in `product
   count. `nestedResources: true` adds the ones under an item, and `"noun": "{Engine}{Parent}{Singular}"` keeps them
   apart: `/organizations/{organizationId}/networks` is `Get-FosMerakiOrganizationNetwork -OrganizationId`, while
   `/networks/{networkId}/devices` is `Get-FosMerakiNetworkDevice`. Without `{Parent}` in the noun, resources that end
-  in the same name share a noun, and only one of each is kept (Meraki: 283 of 547).
+  in the same name share a noun, and only one of each is kept (Meraki: 283 of 547). `fosrest draft` warns when that
+  happens, and `--verbose` lists what was left out.
 - **Writes that aren't New, Set or Remove** (actions, uploads): `operationCmdlets: true`.
 - **A noun you don't like**: `nouns` names one by its path as the spec writes it:
   `{ "/organizations/{organizationId}/admins": "MerakiOrgAdmin" }`.

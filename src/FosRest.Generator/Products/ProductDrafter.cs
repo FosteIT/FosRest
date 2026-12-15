@@ -31,6 +31,8 @@ public sealed class Candidate
 
 public sealed record DraftFailure(string Module, string Noun, string Path, string Error);
 public sealed record NounCollision(string Noun, IReadOnlyList<string> Services);
+/// <summary>A resource left out because another path of its module has the same noun, and only one is kept.</summary>
+public sealed record SameNounLoss(string Module, string Noun, string Path, string KeptPath);
 
 /// <summary>What drafting a product produced: resource configs by module, and everything that went wrong on the way.</summary>
 public sealed class DraftResult
@@ -39,6 +41,11 @@ public sealed class DraftResult
     public List<DraftFailure> DiscoveryFailures { get; } = [];
     public List<DraftFailure> DraftFailures { get; } = [];
     public List<NounCollision> Collisions { get; } = [];
+    /// <summary>
+    /// Resources left out for a noun a resource on another path has - not the same path in another spec file (an older API
+    /// version), but a different resource: Meraki's <c>/organizations/{id}/networks</c> beside <c>/networks</c>.
+    /// </summary>
+    public List<SameNounLoss> SameNounLosses { get; } = [];
     public int CandidateCount { get; set; }
     /// <summary>How many of the configs are operation cmdlets (<see cref="ResourceConfig.Operation"/>).</summary>
     public int OperationCount { get; set; }
@@ -83,7 +90,8 @@ public static partial class ProductDrafter
             candidates.AddRange(await DiscoverAsync(product, source, options, result, specs, ct));
         result.CandidateCount = candidates.Count;
 
-        var deduped = Deduplicate(candidates, options.DuplicateNouns);
+        var deduped = Deduplicate(candidates, options.DuplicateNouns, options.KeepDuplicates ? null : result.SameNounLosses);
+        WarnSameNounLosses(result.SameNounLosses, options.Log);
         result.Collisions.AddRange(ResolveNouns(deduped));
         if (options.KeepDuplicates)
         {
@@ -134,8 +142,10 @@ public static partial class ProductDrafter
     /// <summary>
     /// One candidate per noun within a module. When several spec files define it (Azure services often keep older API
     /// versions in separate folders), the source's <see cref="DuplicateNounRule"/> picks. Discovery order is kept.
+    /// A candidate on another path than the one kept is a different resource lost, not another version of it: added to
+    /// <paramref name="losses"/>.
     /// </summary>
-    internal static List<Candidate> Deduplicate(IReadOnlyList<Candidate> candidates, DuplicateNounRule? rule = null)
+    internal static List<Candidate> Deduplicate(IReadOnlyList<Candidate> candidates, DuplicateNounRule? rule = null, List<SameNounLoss>? losses = null)
     {
         var sameByAnotherKey = QualifyByPath(candidates);
         return candidates
@@ -143,15 +153,41 @@ public static partial class ProductDrafter
             .Where(x => !sameByAnotherKey.Contains(x.c))
             // Per service: the same noun from two APIs in one module is two resources, left to ResolveNouns to qualify.
             .GroupBy(x => (x.c.Module.ToLowerInvariant(), x.c.Service.ToLowerInvariant(), x.c.DefaultNoun.ToLowerInvariant()))
-            .Select(g => (rule ?? g.First().c.Source.DuplicateNouns) == DuplicateNounRule.First
-                ? g.First()
-                : g.OrderByDescending(x => x.c.ApiVersion is { } v && !v.Contains("preview", StringComparison.OrdinalIgnoreCase))
-                    .ThenByDescending(x => x.c.ApiVersion ?? "", StringComparer.Ordinal)
-                    .ThenBy(x => x.i)
-                    .First())
+            .Select(g =>
+            {
+                var kept = (rule ?? g.First().c.Source.DuplicateNouns) == DuplicateNounRule.First
+                    ? g.First()
+                    : g.OrderByDescending(x => x.c.ApiVersion is { } v && !v.Contains("preview", StringComparison.OrdinalIgnoreCase))
+                        .ThenByDescending(x => x.c.ApiVersion ?? "", StringComparer.Ordinal)
+                        .ThenBy(x => x.i)
+                        .First();
+                if (losses is not null)
+                {
+                    var keptShape = PathShape.Of(kept.c.ListPath);
+                    foreach (var (c, _) in g.Where(x => x.c != kept.c && !string.Equals(PathShape.Of(x.c.ListPath), keptShape, StringComparison.OrdinalIgnoreCase)))
+                        losses.Add(new SameNounLoss(c.Module, c.DefaultNoun, c.ListPath, kept.c.ListPath));
+                }
+                return kept;
+            })
             .OrderBy(x => x.i)
             .Select(x => x.c)
             .ToList();
+    }
+
+    /// <summary>
+    /// One warning per module for the resources <see cref="Deduplicate"/> left out on a noun another path has - nothing
+    /// else says they're gone - and each of them with --verbose.
+    /// </summary>
+    private static void WarnSameNounLosses(IReadOnlyList<SameNounLoss> losses, IDraftLog log)
+    {
+        foreach (var module in losses.GroupBy(l => l.Module, StringComparer.OrdinalIgnoreCase))
+        {
+            var first = module.First();
+            log.Warn($"{module.Key}: {module.Count()} resource(s) left out because a resource on another path has the same noun, " +
+                $"e.g. {first.Path} ({first.Noun}, kept for {first.KeptPath}). Name them apart: more of the path in the source's noun " +
+                "(\"{Engine}{Parent}{Singular}\"), or nouns by path. --verbose lists them.");
+            foreach (var loss in module) log.Info($"  left out: {loss.Path} ({loss.Noun}, kept for {loss.KeptPath})");
+        }
     }
 
     /// <summary>

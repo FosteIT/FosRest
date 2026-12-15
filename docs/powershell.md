@@ -29,6 +29,7 @@ what that engine's sign-in needs, so its parameters tell you what to pass:
 
 ```powershell
 Connect-FosMeraki -ApiKey $key
+Connect-FosMeraki -ApiKey $key -BaseUrl https://api.meraki.cn      # another region
 Connect-FosTOPdesk -BaseUrl https://yourcompany.topdesk.net -Credential (Get-Credential)
 Connect-FosGraph                                   # a person signs in, in the browser
 Connect-FosFortiOS -BaseUrl https://fw.example.com -ApiKey $key -SkipCertificateCheck
