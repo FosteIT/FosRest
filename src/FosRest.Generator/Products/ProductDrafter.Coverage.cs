@@ -143,6 +143,7 @@ public static partial class ProductDrafter
             if (document.Obj("paths") is not { } paths) continue;
             var label = spec.Label;
             var verbs = VerbsOf(source, options);
+            var first = coverage.Count;
             foreach (var (path, ops) in paths)
             {
                 foreach (var method in HttpMethods)
@@ -167,6 +168,22 @@ public static partial class ProductDrafter
                             method == "get" ? (source.NestedResources ? "not a resource the drafter recognised" : "not a top-level resource (nestedResources is off)")
                             : source.OperationCmdlets ? "no resource's New, Set or Remove sends it, and no operation cmdlet was made"
                             : "not a resource's New, Set or Remove (operationCmdlets is off)"));
+                }
+            }
+
+            // Paths a singleton fold left out (SingletonFold): sent by their twin's cmdlet, without the twin's id.
+            if (document.Obj(SingletonFold.FoldedExtension) is not { } folded) continue;
+            var rows = coverage.Skip(first).ToDictionary(r => (r.Method, r.Path));
+            foreach (var (path, info) in folded)
+            {
+                var twin = info.Str("twin")!;
+                foreach (var method in info.Arr("methods")?.Select(m => m.AsString()).OfType<string>() ?? [])
+                {
+                    var sent = rows.TryGetValue((method.ToUpperInvariant(), twin), out var row) && row.Cmdlet is not null
+                        && row.Status is CoverageStatus.Covered or CoverageStatus.SameByAnotherKey or CoverageStatus.OtherSpecFile;
+                    coverage.Add(sent
+                        ? new(label, method.ToUpperInvariant(), path, CoverageStatus.SameByAnotherKey, row!.Cmdlet, $"{twin} without its {{{info.Str("param")}}}")
+                        : new(label, method.ToUpperInvariant(), path, CoverageStatus.Missing, null, $"folded into {twin}, which no cmdlet sends"));
                 }
             }
         }

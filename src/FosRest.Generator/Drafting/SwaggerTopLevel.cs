@@ -324,11 +324,15 @@ public static partial class SwaggerTopLevel
     {
         if (operation.Obj(JsonRpcSpec.OptionalPrefixExtension) is not { } marked || marked.Str("prefix") is not { } prefix || marked.Str("without") is not { } without)
             return null;
-        var count = prefix.Split('/', StringSplitOptions.RemoveEmptyEntries).Length;
+        var raw = prefix.Split('/', StringSplitOptions.RemoveEmptyEntries);
         var segments = template[basePath.Length..].Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length < count) return null;
-        var drafted = basePath + "/" + string.Join('/', segments.Take(count));
-        return Naming.PathParams(drafted) is [var param] ? new OptionalPrefixConfig { Param = param, Prefix = drafted, Without = basePath + without } : null;
+        if (segments.Length < raw.Length || !segments[raw.Length - 1].StartsWith('{')) return null;
+        var drafted = basePath + "/" + string.Join('/', segments.Take(raw.Length));
+        // The prefix's last placeholder is the optional one; any before it (Graph's {site-id} of /sites/{site-id}/termStores/{store-id})
+        // are in the path without it too, named as the drafted path names them.
+        var renamed = raw.Zip(segments).Where(s => s.First.StartsWith('{')).ToDictionary(s => s.First, s => s.Second, StringComparer.Ordinal);
+        var withoutDrafted = string.Join('/', without.Split('/').Select(s => renamed.GetValueOrDefault(s, s)));
+        return new OptionalPrefixConfig { Param = Naming.PathParams(drafted)[^1], Prefix = drafted, Without = basePath + withoutDrafted };
     }
 
     /// <summary>

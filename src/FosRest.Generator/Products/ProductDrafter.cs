@@ -562,6 +562,7 @@ public static partial class ProductDrafter
         if (source.BasePath is { } basePath) document["basePath"] = basePath;
         if (JsonRpcSpec.IsJsonRpc(document)) return JsonRpcSpec.ToRest(document, fold ? source.OptionalPathPrefixes : null);
         MarkFileAnswers(document, source.FileAnswers);
+        if (source.FoldSingletons) SingletonFold.Fold(document, name => Singular(name, source));
         return document;
     }
 

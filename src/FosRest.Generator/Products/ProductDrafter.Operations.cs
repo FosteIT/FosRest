@@ -298,11 +298,14 @@ public static partial class ProductDrafter
                     tries.Add(([string.Equals(actionName, verb, StringComparison.OrdinalIgnoreCase) ? "Invoke" : verb], nouns[0] + actionName));
                 }
                 tries.AddRange(nouns.Skip(1).Select(n => (verbs, n)));
+                // Update as the last resort, noun by noun, when no noun names it apart with Set.
+                if (verb == "Set") tries.AddRange(nouns.Select(n => (new[] { "Update" }, n)));
                 string? noun = null;
                 var same = false;
                 foreach (var (vs, n) in tries)
                 {
-                    var free = vs.FirstOrDefault(v => !taken.ContainsKey(Key(module, v, n)));
+                    // Update beside the same path's Set (a PATCH beside its PUT); beside another path's, only once no other noun is free.
+                    var free = vs.Where((v, i) => i == 0 || taken.GetValueOrDefault(Key(module, vs[0], n)) == names).FirstOrDefault(v => !taken.ContainsKey(Key(module, v, n)));
                     if (free is not null) { (noun, verb) = (n, free); break; }
                     if (vs.Any(v => taken.GetValueOrDefault(Key(module, v, n)) == names)) { same = true; break; }
                 }

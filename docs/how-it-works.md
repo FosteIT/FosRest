@@ -20,6 +20,8 @@ FosRest has three parts:
 
 1. **Specs.** Each source's spec is loaded and downloaded if it's a URL, into `api-docs/`. Every format is read as a
    Swagger/OpenAPI document. An OData `$metadata` and Fortinet's JSON-RPC descriptions are converted to one first (below).
+   With `foldSingletons`, a singleton's paths fold into their twins below the collection's item (Graph's
+   `/me/calendar/events` into `/me/calendars/{calendar-id}/events`, `-CalendarId` optional).
 2. **Candidates.** The source's `kind` finds the resources: a collection path with a GET, and its item path.
    - `SwaggerTopLevel`: collections and items as the spec has them. `itemPathPatterns` covers APIs whose item path isn't
      `{list}/{id}`; an item keyed by several placeholders (`/{name}/{vdom}`, `/{type}.{number}`) belongs to the list above

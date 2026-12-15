@@ -174,6 +174,7 @@ A source is a spec, or a folder of them, and how its resources are named and gro
 | `hiddenQueryParameters` | `[]` | Declared query parameters to leave off the cmdlets. |
 | `offsetParameters` | `[]` | Offset parameters (`pageStart`, `start`): hidden, and the engine raises them to page. |
 | `optionalPathPrefixes` | `[]` | JSON-RPC: `{ "prefix": "/pm/config/adom/{adom}", "without": "/pm/config/global" }` folds the two into one cmdlet whose `-Adom` is optional. |
+| `foldSingletons` | `false` | A singleton beside the collection it is one of, as Graph has them (`/me/calendar` beside `/me/calendars/{calendar-id}`): each path below the singleton folds into its twin below the item, whose placeholder becomes optional, and the singleton itself is named the default one. `Get-FosGraphMeCalendarEvent` lists the default calendar's events, `-CalendarId` another's; `Get-FosGraphMeDefaultCalendar` is the singleton. A pair folds only if every twin has each method of the path folding into it. Coverage lists a folded path as sent by its twin's cmdlet. |
 | `locationPrefixes` | `[]` | Prefixes that say where a resource lives, left out of its noun: FortiManager's `/cli/global`. |
 
 ### Names

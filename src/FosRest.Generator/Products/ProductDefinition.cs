@@ -213,6 +213,13 @@ public sealed class SourceDefinition
     /// </summary>
     public List<Specs.OptionalPathPrefix> OptionalPathPrefixes { get; init; } = [];
     /// <summary>
+    /// Fold a singleton and the collection it is one of (Microsoft Graph's <c>/me/calendar</c> and
+    /// <c>/me/calendars/{calendar-id}</c>) into one cmdlet whose id is optional: <c>Get-FosGraphMeCalendarEvent</c> is the
+    /// default calendar's events, with <c>-CalendarId</c> another's. The singleton itself is the default one:
+    /// <c>Get-FosGraphMeDefaultCalendar</c>. See <see cref="Specs.SingletonFold"/>.
+    /// </summary>
+    public bool FoldSingletons { get; init; }
+    /// <summary>
     /// Path prefixes that say where a resource lives rather than what it is, left out of its noun (as an
     /// <see cref="OptionalPathPrefixes"/> prefix is): FortiManager's <c>/cli/global</c>, so <c>/cli/global/system/dns</c> is
     /// SystemDns. Placeholder names don't matter; a <c>*</c> segment is any one, and stays in the noun (FortiAnalyzer's
