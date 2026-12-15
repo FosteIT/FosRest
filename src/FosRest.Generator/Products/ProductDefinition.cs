@@ -190,6 +190,12 @@ public sealed class SourceDefinition
     /// </summary>
     public Dictionary<string, List<string>> Modules { get; init; } = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>
+    /// Splits as another source does: that source's <see cref="Modules"/>, each name starting with its module renamed to
+    /// start with this one's. <c>"modulesLike": "Fos.Graph"</c> on Fos.Graph.Beta makes Fos.Graph.Mail's globs
+    /// Fos.Graph.Beta.Mail's. Its own <see cref="Modules"/> come first.
+    /// </summary>
+    public string? ModulesLike { get; init; }
+    /// <summary>
     /// The module holding Connect, Disconnect and Invoke-Request for this source's engine (<c>Fos.{Engine}</c>), which
     /// every other module of the engine requires - so a family split into many modules has one of each, not one a
     /// module. Generated whenever a module needing it is, with no resources of its own unless some go in it. Null: every

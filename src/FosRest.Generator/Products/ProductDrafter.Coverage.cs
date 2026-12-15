@@ -127,13 +127,17 @@ public static partial class ProductDrafter
     /// </summary>
     private static List<OperationCoverage> Coverage(IReadOnlyList<SpecFile> specs, CoverageNotes notes, DraftOptions options)
     {
-        // Covered operations by key shape within a document, and by path shape in any document.
+        // Covered operations by key shape within a document, and by path shape in any document of the same engine - not
+        // Graph's beta cmdlets for a v1.0 path: they send it to beta.
+        var engineOf = new Dictionary<JsonObject, string>(ReferenceEqualityComparer.Instance);
+        foreach (var spec in specs) engineOf.TryAdd(spec.Document, spec.Source.Engine?.Name ?? "");
+        string Shape(JsonObject document, string method, string path) => $"{engineOf.GetValueOrDefault(document, "")}|{method} {PathShape.Of(path)}";
         var byKey = new Dictionary<(JsonObject, string), string>();
         var byShape = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (document, method, path, cmdlet) in notes.Covered())
         {
             byKey.TryAdd((document, method + " " + KeyShape(path).ToLowerInvariant()), cmdlet);
-            byShape.TryAdd(method + " " + PathShape.Of(path), cmdlet);
+            byShape.TryAdd(Shape(document, method, path), cmdlet);
         }
 
         var coverage = new List<OperationCoverage>();
@@ -155,7 +159,7 @@ public static partial class ProductDrafter
                         coverage.Add(Of(note.Status, note.Cmdlet, note.Reason));
                     else if (byKey.TryGetValue((document, method + " " + KeyShape(path).ToLowerInvariant()), out var twin))
                         coverage.Add(Of(CoverageStatus.SameByAnotherKey, twin));
-                    else if (byShape.TryGetValue(method + " " + PathShape.Of(path), out var other))
+                    else if (byShape.TryGetValue(Shape(document, method, path), out var other))
                         coverage.Add(Of(CoverageStatus.OtherSpecFile, other));
                     else if (!PathFilter.Keep(source, null, path))
                         coverage.Add(Of(CoverageStatus.Excluded, null, "include/exclude"));

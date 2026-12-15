@@ -183,6 +183,7 @@ A source is a spec, or a folder of them, and how its resources are named and gro
 |---|---|---|
 | `module` | `Fos.{Engine}` | The module a resource goes in. |
 | `modules` | `{}` | Splits `module` by path, once every name is settled (a noun is still one cmdlet across them all): `{ "Fos.Graph.Mail": ["/users/*/messages/**", "/me/messages/**"], ... }`. The first module with a glob matching a resource's list or item path, or an operation's path, takes it; `/users/**` takes `/users` too. What none takes stays in `module`. For an API too big for one module: each has its own help file, so it imports, and shows its first `Get-Help`, in a second or two. |
+| `modulesLike` | | Splits as the source whose `module` this names does, its module names renamed to start with this source's `module`: on Fos.Graph.Beta, `"modulesLike": "Fos.Graph"` makes `Fos.Graph.Mail`'s globs `Fos.Graph.Beta.Mail`'s. The source's own `modules` are matched first. |
 | `connectModule` | | The module with the engine's `Connect`, `Disconnect` and `Invoke-…Request`: `Fos.{Engine}`. Every other module of the source requires it rather than having its own, so a family split into many modules has one `Connect-FosGraph`, not one a module. It is built with any module needing it (`--only Fos.Azure.Web` builds `Fos.Azure` too), and has no resources unless some go in it. |
 | `noun` | `{Engine}{Singular}` | The cmdlet noun. |
 | `collisionNoun` | | The noun when the default one is made by more than one service or spec: `TOPdesk{Service}{Parent}{Singular}`. |

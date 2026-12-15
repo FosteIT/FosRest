@@ -158,7 +158,7 @@ public static partial class ProductDrafter
         }
         if (modelSources.Count > 0) DraftModels(product, modelSources, result);
         WriteODataPaths(deduped, result);
-        SplitModules(result, sourceOf);
+        SplitModules(result, sourceOf, product.Sources);
         result.Coverage.AddRange(Coverage(specs, notes, options));
         return result;
     }
@@ -168,8 +168,24 @@ public static partial class ProductDrafter
     /// as include and exclude are), once every name is settled so nouns stay unique across the split, and notes its
     /// <see cref="SourceDefinition.ConnectModule"/>. A split module gets its source module's models.
     /// </summary>
-    internal static void SplitModules(DraftResult result, IReadOnlyDictionary<ResourceConfig, (SourceDefinition Source, string[] Paths)> sourceOf)
+    internal static void SplitModules(DraftResult result, IReadOnlyDictionary<ResourceConfig, (SourceDefinition Source, string[] Paths)> sourceOf,
+        IReadOnlyList<SourceDefinition> sources)
     {
+        var maps = new Dictionary<SourceDefinition, List<KeyValuePair<string, List<string>>>>(ReferenceEqualityComparer.Instance);
+        List<KeyValuePair<string, List<string>>> Map(SourceDefinition source)
+        {
+            if (maps.TryGetValue(source, out var map)) return map;
+            map = [.. source.Modules];
+            if (source.ModulesLike is { } like)
+            {
+                var other = sources.FirstOrDefault(s => !ReferenceEquals(s, source) && string.Equals(s.Module, like, StringComparison.OrdinalIgnoreCase))
+                    ?? throw new InvalidOperationException($"modulesLike: no source has the module {like}.");
+                map.AddRange(other.Modules.Select(kv => new KeyValuePair<string, List<string>>(
+                    kv.Key.StartsWith(like, StringComparison.OrdinalIgnoreCase) ? source.Module + kv.Key[like.Length..] : kv.Key, kv.Value)));
+            }
+            return maps[source] = map;
+        }
+
         foreach (var (module, configs) in result.Modules.ToList())
         {
             var moved = new List<ResourceConfig>();
@@ -179,7 +195,7 @@ public static partial class ProductDrafter
                 var (source, paths) = of;
                 if (source.ConnectModule is { } connect) config.ConnectModule = connect.Replace("{Engine}", config.Engine, StringComparison.Ordinal);
                 // /users/** takes /users too: a module of everything under a path has the path itself.
-                var target = source.Modules.FirstOrDefault(kv => kv.Value.Any(g => paths.Any(p => PathFilter.Matches(g, p) || g.EndsWith("/**", StringComparison.Ordinal) && PathFilter.Matches(g, p + "/")))).Key;
+                var target = Map(source).FirstOrDefault(kv => kv.Value.Any(g => paths.Any(p => PathFilter.Matches(g, p) || g.EndsWith("/**", StringComparison.Ordinal) && PathFilter.Matches(g, p + "/")))).Key;
                 if (target is null || string.Equals(target, module, StringComparison.OrdinalIgnoreCase)) continue;
                 config.Module = target;
                 moved.Add(config);

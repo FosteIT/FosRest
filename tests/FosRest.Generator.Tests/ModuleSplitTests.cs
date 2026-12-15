@@ -35,7 +35,7 @@ public class ModuleSplitTests
             get: {}
         """;
 
-    private static async Task<(DraftResult Result, ProductDefinition Product)> Draft()
+    private static async Task<(DraftResult Result, ProductDefinition Product)> Draft(bool beta = false)
     {
         var dir = Directory.CreateTempSubdirectory("fosrest-test-").FullName;
         try
@@ -56,6 +56,16 @@ public class ModuleSplitTests
                         Module = "Fos.Thing", Noun = "Thing{Singular}", CollisionNoun = "Thing{Path}{Singular}", ConnectModule = "Fos.{Engine}",
                         Modules = new(StringComparer.OrdinalIgnoreCase) { ["Fos.Thing.Widgets"] = ["/widgets/**"], ["Fos.Thing.Gadgets"] = ["/gadgets/**"] },
                     },
+                    .. (beta ? new[] { new SourceDefinition
+                    {
+                        Kind = SourceKind.SwaggerTopLevel, Spec = "specs/*", Convention = CrudConvention.Rest, ScopeTokens = [], ServerUrl = ServerUrlMode.PathOnly,
+                        NestedResources = true, OperationCmdlets = true, QueryParameters = QueryStyles.Spec,
+                        Engine = new EngineReference("ThingBeta", new EngineConfig { Name = "ThingBeta", BaseUrl = "https://x.test" }),
+                        Module = "Fos.Thing.Beta", Noun = "{Engine}{Singular}", CollisionNoun = "{Engine}{Path}{Singular}", ConnectModule = "Fos.Thing.Beta",
+                        // The gadgets its own way; the rest as Fos.Thing splits.
+                        Modules = new(StringComparer.OrdinalIgnoreCase) { ["Fos.Thing.Beta.Gizmos"] = ["/gadgets/**"] },
+                        ModulesLike = "Fos.Thing",
+                    } } : []),
                 ],
             };
             return (await ProductDrafter.DraftAsync(product, new DraftOptions { ProductDirectory = dir, Log = new CollectingDraftLog() }), product);
@@ -117,5 +127,17 @@ public class ModuleSplitTests
         var m = ModuleModel.Create(product, "Fos.Thing.Gadgets", result.Modules["Fos.Thing.Gadgets"]);
         Assert.Contains("Connect-FosThing", m.CmdletNames);
         Assert.Empty(m.RequiredModules);
+    }
+
+    [Fact]
+    public async Task A_source_splits_like_another_under_its_own_module_name()
+    {
+        var (result, _) = await Draft(beta: true);
+
+        Assert.Equal(["Fos.Thing", "Fos.Thing.Beta", "Fos.Thing.Beta.Gizmos", "Fos.Thing.Beta.Widgets", "Fos.Thing.Gadgets", "Fos.Thing.Widgets"], result.Modules.Keys);
+        Assert.Contains(result.Modules["Fos.Thing.Beta.Widgets"], c => c.Noun == "ThingBetaWidget");
+        Assert.Contains(result.Modules["Fos.Thing.Beta.Gizmos"], c => c.Noun == "ThingBetaGadget");
+        Assert.Equal(["ThingBetaStatus"], Names(result.Modules["Fos.Thing.Beta"]));
+        Assert.All(result.Modules.Where(kv => kv.Key.StartsWith("Fos.Thing.Beta", StringComparison.Ordinal)).SelectMany(kv => kv.Value), c => Assert.Equal("Fos.Thing.Beta", c.ConnectModule));
     }
 }
