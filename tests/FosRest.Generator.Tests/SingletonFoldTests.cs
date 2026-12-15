@@ -207,4 +207,34 @@ public class SingletonFoldTests
         Assert.Equal(["New-GraphRulesetRule", "New-GraphZoneRulesetRule", "Remove-GraphRulesetRule", "Remove-GraphZoneRulesetRule",
             "Set-GraphRulesetRule", "Set-GraphZoneRulesetRule"], names);
     }
+
+    [Fact]
+    public async Task A_collection_of_its_own_kind_below_an_item_keeps_its_parent_in_the_noun()
+    {
+        const string spec = """
+            openapi: 3.0.0
+            servers: [ { url: "https://x.test/v1.0" } ]
+            paths:
+              /sets/{set-id}/children:
+                get: {}
+                post: {}
+              /sets/{set-id}/children/{term-id}:
+                get: {}
+                delete: {}
+              /sets/{set-id}/children/{term-id}/children:
+                get: {}
+                post: {}
+              /sets/{set-id}/children/{term-id}/children/{term-id1}:
+                get: {}
+                delete: {}
+              /builds/builds:
+                get: {}
+            """;
+        var result = await Draft(fold: false, spec);
+
+        // Not GraphChildren, nor the same list as the set's children by another key: each its own cmdlets. Without an
+        // item between, the same name is said once: /builds/builds is GraphBuild.
+        Assert.Equal(["GraphBuild", "GraphChildrenChildren", "GraphSetChildren"], result.Modules["Fos.Graph"].Where(c => c.Operation is null).Select(c => c.Noun).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain(result.Coverage, c => c.Status != CoverageStatus.Covered);
+    }
 }

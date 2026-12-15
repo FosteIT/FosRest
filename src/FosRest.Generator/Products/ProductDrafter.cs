@@ -625,11 +625,15 @@ public static partial class ProductDrafter
         // A spec may name the singular itself (an OData entity set's entity type: countriesRegions is countryRegion).
         var singular = Naming.PascalCase(document.Obj("paths").Obj(listPath).Obj("get").Str(ODataSpec.SingularExtension) is { Length: > 0 } named0 && (names is null || names.Count > 0)
             ? named0 : Singular(resource, source));
+        // Below an item of its own kind: /children/{term-id}/children.
+        var segments = named.TrimEnd('/').Split('/', StringSplitOptions.RemoveEmptyEntries);
+        var recursive = segments.Length >= 3 && PathShape.IsPlaceholder(segments[^2]) && !PathShape.IsPlaceholder(segments[^1])
+            && string.Equals(Singular(segments[^3], source), Singular(segments[^1], source), StringComparison.OrdinalIgnoreCase);
         string Expand(string template) => ExpandOnce(template) + byIdSuffix;
         string ExpandOnce(string template) => template
             .Replace("{Engine}", engine).Replace("{Service}", service).Replace("{Tag}", tag ?? "Misc")
-            .Replace("{Parent}", names is null ? ParentToken(named, singular, source) : Parents([.. PathShape.ParentNames(named), resource], singular, source))
-            .Replace("{Path}", names is null ? "" : Parents(names, singular, source))
+            .Replace("{Parent}", names is null ? ParentToken(named, singular, source) : Parents([.. PathShape.ParentNames(named), resource], singular, source, recursive))
+            .Replace("{Path}", names is null ? "" : Parents(names, singular, source, recursive))
             .Replace("{Singular}", singular).Replace("{Resource}", Naming.PascalCase(resource));
 
         var isFixed = source.Nouns.TryGetValue(listPath, out var fixedNoun) || (itemPath is not null && source.Nouns.TryGetValue(itemPath, out fixedNoun));
@@ -728,12 +732,14 @@ public static partial class ProductDrafter
         source.Singular == SingularRule.None || source.NotPlural.Contains(name, StringComparer.OrdinalIgnoreCase) ? name
             : Naming.Singular(name, source.Singular == SingularRule.English);
 
-    private static string Parents(IReadOnlyList<string> names, string singular, SourceDefinition source)
+    private static string Parents(IReadOnlyList<string> names, string singular, SourceDefinition source, bool recursive = false)
     {
         var parents = names.Take(names.Count - 1).Select(n => Naming.PascalCase(Singular(n, source))).ToList();
-        // A whole word only: ChangeStatus under changes drops Change, Operatorgroup under operators keeps Operator.
+        // A whole word only: ChangeStatus under changes drops Change, Operatorgroup under operators keeps Operator. The
+        // same name (/builds/builds) is dropped too, but not under an item of its own kind: Graph's term
+        // children/{term-id}/children are not the children above them.
         if (parents.Count > 0 && singular.StartsWith(parents[^1], StringComparison.OrdinalIgnoreCase)
-            && (singular.Length == parents[^1].Length || char.IsUpper(singular[parents[^1].Length])))
+            && (singular.Length == parents[^1].Length ? !recursive : char.IsUpper(singular[parents[^1].Length])))
             parents.RemoveAt(parents.Count - 1);
         return string.Concat(parents);
     }
