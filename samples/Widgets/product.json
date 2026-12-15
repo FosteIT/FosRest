@@ -1,0 +1,27 @@
+{
+  // A small product for CI and for trying fosrest out: a made-up API of widgets and their parts, in api-docs/.
+  //   fosrest build samples/Widgets/product.json --out <dir>; fosrest test <dir>
+  "name": "Widgets",
+  "description": "A made-up API, to build and test FosRest with.",
+  "engine": {
+    "name": "Widgets",
+    "baseUrl": "https://{host}",
+    "authScheme": "ApiKey",
+    "itemsPaths": ["items"],
+    "nextLinkPath": ["next"],
+    "errorMessagePath": ["error", "message"]
+  },
+  "sources": [
+    {
+      "kind": "SwaggerTopLevel",
+      "spec": "api-docs/widgets.yaml",
+      "convention": "Rest",
+      "scopeTokens": [],
+      "serverUrl": "PathOnly",
+      "nestedResources": true,
+      "operationCmdlets": true,
+      "module": "Fos.Widgets",
+      "noun": "{Engine}{Parent}{Singular}"
+    }
+  ]
+}

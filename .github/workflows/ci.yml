@@ -1,0 +1,46 @@
+# Builds and tests FosRest on Linux and Windows for every push and pull request. The Linux job also builds a small
+# family end to end with the fosrest tool and calls every cmdlet against the fake API (fosrest test), as a family's
+# own workflows do on ubuntu-latest.
+name: CI
+
+on:
+  push:
+    branches: [main, csharp-rebuild]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Test
+        run: dotnet test -c Release
+
+      # The generated modules need PowerShell 7.6 or later, whatever the runner image has.
+      - name: PowerShell 7.6
+        if: runner.os == 'Linux'
+        run: |
+          dotnet tool install --global PowerShell --version '7.6.*'
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Build and fake-test a product
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'widgets'
+          dotnet run --project src/FosRest.Generator.Cli -c Release -- build samples/Widgets/product.json --out $out
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet run --project src/FosRest.Generator.Cli -c Release -- test $out
+          exit $LASTEXITCODE

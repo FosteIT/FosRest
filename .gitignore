@@ -12,3 +12,6 @@ obj/
 artifacts/
 TestResults/
 
+
+## Sample builds
+samples/*/out/

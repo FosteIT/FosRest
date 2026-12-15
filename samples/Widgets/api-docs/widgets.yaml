@@ -1,0 +1,56 @@
+openapi: 3.0.0
+info: { title: Widgets, version: 1.0.0 }
+servers: [ { url: "https://widgets.example/api" } ]
+components:
+  schemas:
+    Widget:
+      type: object
+      properties:
+        id: { type: string, readOnly: true }
+        name: { type: string }
+        size: { type: integer }
+    Part:
+      type: object
+      properties:
+        id: { type: string, readOnly: true }
+        name: { type: string }
+paths:
+  /widgets:
+    get:
+      summary: List widgets
+      parameters: [ { name: name, in: query, schema: { type: string } } ]
+      responses: { "200": { description: OK } }
+    post:
+      summary: Create a widget
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/Widget" } } } }
+      responses: { "201": { description: Created } }
+  /widgets/{widgetId}:
+    get:
+      summary: Get a widget
+      responses: { "200": { description: OK } }
+    patch:
+      summary: Update a widget
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/Widget" } } } }
+      responses: { "200": { description: OK } }
+    delete:
+      summary: Delete a widget
+      responses: { "204": { description: Deleted } }
+  /widgets/{widgetId}/archive:
+    post:
+      summary: Archive a widget
+      responses: { "204": { description: Archived } }
+  /widgets/{widgetId}/parts:
+    get:
+      summary: List a widget's parts
+      responses: { "200": { description: OK } }
+    post:
+      summary: Add a part
+      requestBody: { content: { application/json: { schema: { $ref: "#/components/schemas/Part" } } } }
+      responses: { "201": { description: Created } }
+  /widgets/{widgetId}/parts/{partId}:
+    get:
+      summary: Get a part
+      responses: { "200": { description: OK } }
+    delete:
+      summary: Remove a part
+      responses: { "204": { description: Removed } }

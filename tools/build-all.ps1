@@ -81,14 +81,17 @@ $script = ($families | ForEach-Object {
     }) -join '; '
 $log = Join-Path $checkout 'artifacts' 'build-log.txt'
 New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null
-$proc = Start-Process -FilePath $pwshPath -WorkingDirectory $checkout -WindowStyle Hidden -PassThru -RedirectStandardOutput $log `
+# No window of its own on Windows; -WindowStyle exists only there.
+$hidden = if ($IsWindows) { @{ WindowStyle = 'Hidden' } } else { @{} }
+$proc = Start-Process -FilePath $pwshPath -WorkingDirectory $checkout @hidden -PassThru -RedirectStandardOutput $log `
     -ArgumentList @('-NoProfile', '-NoLogo', '-Command', "`$failed = @(); $script; if (`$failed) { Write-Host ""Failed: `$(`$failed -join ', ')""; exit 1 }")
 Write-Host "Building $($families.Name -join ', ') (PID $($proc.Id)) -> $log" -ForegroundColor Cyan
 
 if (-not $Wait) { return $proc }
 
 $proc.WaitForExit()
-if ($proc.ExitCode -ne 0) { Write-Warning "A build failed - see $log."; return }
+# exit, not return: a caller (CI) sees the failure in $LASTEXITCODE; a window running ./build-all.ps1 stays open.
+if ($proc.ExitCode -ne 0) { Write-Warning "A build failed - see $log."; exit 1 }
 Write-Host 'All builds passed.' -ForegroundColor Green
 if ($NoImport) { return }
 
