@@ -23,6 +23,15 @@ public sealed class ModuleModel
     public string OperationsClass => ClientClass + "Operations";
     /// <summary>Engines the module's resources call, in first-use order.</summary>
     public required IReadOnlyList<string> Engines { get; init; }
+    /// <summary>
+    /// Engines whose Connect, Disconnect and Invoke-Request this module has: its own, unless another module holds them
+    /// (<see cref="ResourceConfig.ConnectModule"/>), and those of every module that names this one.
+    /// </summary>
+    public IReadOnlyList<string> SessionEngines { get; init; } = [];
+    /// <summary>The modules holding the session cmdlets of engines this one calls, which its manifest requires.</summary>
+    public IReadOnlyList<string> RequiredModules { get; init; } = [];
+    /// <summary>Whether other modules use this one's session cmdlets.</summary>
+    public bool IsConnectModule { get; init; }
     /// <summary>Engine definitions the module registers on import (custom engines; built-ins need none).</summary>
     public required IReadOnlyList<FosRest.Engine.EngineConfig> EngineDefinitions { get; init; }
     public required ProductDefinition Product { get; init; }
@@ -133,11 +142,16 @@ public sealed class ModuleModel
     public IEnumerable<string> CmdletNames =>
         Resources.SelectMany(r => r.Verbs.Select(v => $"{v}-{Prefix}{r.Config.Noun}"))
             .Concat(Operations.Select(o => o.CmdletName))
-            .Concat(Engines.SelectMany(e => new[] { $"Connect-{Prefix}{e}", $"Disconnect-{Prefix}{e}", $"Invoke-{Prefix}{e}Request" }))
+            .Concat(SessionEngines.SelectMany(e => new[] { $"Connect-{Prefix}{e}", $"Disconnect-{Prefix}{e}", $"Invoke-{Prefix}{e}Request" }))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.OrdinalIgnoreCase);
 
-    public static ModuleModel Create(ProductDefinition product, string moduleName, IReadOnlyList<ResourceConfig> configs, IReadOnlyList<ModelConfig>? models = null)
+    /// <param name="connectFor">
+    /// Engines whose session cmdlets other modules leave to this one (<see cref="ResourceConfig.ConnectModule"/>); with no
+    /// configs, the module is only those.
+    /// </param>
+    public static ModuleModel Create(ProductDefinition product, string moduleName, IReadOnlyList<ResourceConfig> configs, IReadOnlyList<ModelConfig>? models = null,
+        IReadOnlyCollection<string>? connectFor = null)
     {
         // Fos.TOPdesk: the client package shares the module's name. PS.X or a bare X: the client is {PackagePrefix}.X.
         var ownPrefix = product.PackagePrefix + ".";
@@ -156,6 +170,12 @@ public sealed class ModuleModel
         }
 
         var engines = byNoun.Values.Concat(configs.Where(c => c.Operation is not null)).Select(c => c.Engine).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        connectFor ??= [];
+        engines.AddRange(connectFor.Where(e => !engines.Contains(e, StringComparer.OrdinalIgnoreCase)));
+        // An engine whose session cmdlets are another module's: that module is required, and this one has none of them.
+        var elsewhere = configs.Where(c => c.ConnectModule is { } cm && !string.Equals(cm, moduleName, StringComparison.OrdinalIgnoreCase))
+            .GroupBy(c => c.Engine, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First().ConnectModule!, StringComparer.OrdinalIgnoreCase);
+        var sessionEngines = engines.Where(e => !elsewhere.ContainsKey(e) || connectFor.Contains(e, StringComparer.OrdinalIgnoreCase)).ToList();
         var operationConfigs = configs.Where(c => c.Operation is not null).ToList();
         var memberNames = new HashSet<string>(["Context", "Host", "EngineDefinitions", "RegisterEngines", "EngineConfigFor", "Request"], StringComparer.Ordinal);
         if (operationConfigs.Count > 0) memberNames.Add("Operations");
@@ -176,7 +196,7 @@ public sealed class ModuleModel
 
         // Operations after the resources: a cmdlet name a resource (or an earlier operation) has is left out.
         var cmdlets = resources.SelectMany(r => r.Verbs.Select(v => $"{v}-{product.Prefix}{r.Config.Noun}"))
-            .Concat(engines.Select(e => $"Invoke-{product.Prefix}{e}Request")).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            .Concat(sessionEngines.Select(e => $"Invoke-{product.Prefix}{e}Request")).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var methods = new HashSet<string>(StringComparer.Ordinal);
         var operations = new List<OperationModel>();
         foreach (var config in operationConfigs)
@@ -201,6 +221,10 @@ public sealed class ModuleModel
             Resources = resources,
             Operations = operations,
             Engines = engines,
+            SessionEngines = sessionEngines,
+            RequiredModules = elsewhere.Where(kv => !connectFor.Contains(kv.Key, StringComparer.OrdinalIgnoreCase)).Select(kv => kv.Value)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList(),
+            IsConnectModule = connectFor.Count > 0,
             EngineDefinitions = engines.Select(e => product.FindEngine(e)?.Definition).OfType<FosRest.Engine.EngineConfig>().ToList(),
             Product = product,
             Models = models ?? [],

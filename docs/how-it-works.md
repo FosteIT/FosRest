@@ -44,7 +44,9 @@ FosRest has three parts:
    from several providers by provider (`AzureAuthorizationOperation`). Operations too: the resource group's
    `New-FosAzureDeploymentWhatIf` beside `New-FosAzureSubscriptionDeploymentWhatIf`. Of one list from two spec files,
    the one with its items is kept. A resource on another path left out for a noun is warned about; `nouns` names it.
-5. **Coverage.** Every operation of every spec is accounted for: the cmdlet that sends it, the one that sends its twin
+5. **Split.** With `modules`, each resource and operation moves to the module whose path globs take it, after naming,
+   so a noun is one cmdlet across all of them (Fos.Graph's mail is `Fos.Graph.Mail`, its users `Fos.Graph.Users`).
+6. **Coverage.** Every operation of every spec is accounted for: the cmdlet that sends it, the one that sends its twin
    (the same by another key, or by a key the twin takes as a query parameter), the `include`/`exclude` or `verbs` that
    left it out, or why nothing does. `fosrest draft` prints the count and the first missing operations, and writes
    them all to `ResourceConfig/coverage.md`.
@@ -68,7 +70,8 @@ drafts over them. Settle what you can in `product.json`, and keep hand edits for
   only what was set, query classes, and with `models` the typed models with source-generated JSON serialization.
 - **A PowerShell module** (`Fos.X.PowerShell`): a cmdlet class per verb and resource, deriving from
   `FosRest.Engine.PowerShell`'s bases, plus `Connect-`, `Disconnect-` and `Invoke-…Request` per engine, and an import hook
-  that registers the module's engines.
+  that registers the module's engines. With `connectModule`, those three are in that module alone (`Fos.Azure`,
+  `Fos.Graph`), and every other module of the engine requires it.
 
 Both are compiled with `dotnet build`. Then:
 

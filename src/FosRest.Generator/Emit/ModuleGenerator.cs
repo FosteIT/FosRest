@@ -41,10 +41,18 @@ public static class ModuleGenerator
         Write(Path.Combine(outDir, "Directory.Build.props"), ProjectEmitter.DirectoryBuildProps(product, engine));
         Write(Path.Combine(outDir, "Directory.Build.targets"), ProjectEmitter.DirectoryBuildTargets());
 
-        foreach (var (moduleName, configs) in modules)
+        // The modules other modules leave their engines' Connect to, with those engines: generated whenever one of those
+        // is, resources of their own or not (fosrest build --only Fos.Azure.Web builds Fos.Azure too).
+        var connectFor = modules.Values.SelectMany(c => c).Where(c => c.ConnectModule is not null)
+            .GroupBy(c => c.ConnectModule!, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => (IReadOnlyCollection<string>)g.Select(c => c.Engine).Distinct(StringComparer.OrdinalIgnoreCase).ToList(), StringComparer.OrdinalIgnoreCase);
+        var all = modules.Concat(connectFor.Keys.Where(k => !modules.ContainsKey(k)).Select(k => KeyValuePair.Create(k, new List<ResourceConfig>())))
+            .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase).ToList();
+
+        foreach (var (moduleName, configs) in all)
         {
-            if (configs.Count == 0) continue;
-            var m = ModuleModel.Create(product, moduleName, configs, models?.GetValueOrDefault(moduleName));
+            if (configs.Count == 0 && !connectFor.ContainsKey(moduleName)) continue;
+            var m = ModuleModel.Create(product, moduleName, configs, models?.GetValueOrDefault(moduleName), connectFor.GetValueOrDefault(moduleName));
             result.Modules.Add(m);
 
             var clientDir = Path.Combine(src, m.ModuleName, m.ClientProject);
@@ -132,7 +140,8 @@ public static class ModuleGenerator
 
         if (pack)
         {
-            foreach (var m in generated.Modules)
+            // A module that is only the session cmdlets has no client worth a package.
+            foreach (var m in generated.Modules.Where(m => m.Resources.Count > 0 || m.Operations.Count > 0))
             {
                 var project = Path.Combine(outDir, "src", m.ModuleName, m.ClientProject, m.ClientProject + ".csproj");
                 code = Dotnet(outDir, log, "pack", project, "-c", "Release", "-nologo", "-v", "q", "--no-build");

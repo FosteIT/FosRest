@@ -24,7 +24,9 @@ A loaded binary module holds its files open: close sessions that have it importe
 
 ## Connecting
 
-Each engine has a `Connect-` and a `Disconnect-` cmdlet: `Connect-FosMeraki`, `Connect-FosGraph`. A Connect takes only
+Each engine has a `Connect-` and a `Disconnect-` cmdlet: `Connect-FosMeraki`, `Connect-FosGraph`. A family of many
+modules has them once, in a module of their own that the others require: `Connect-FosGraph` is in `Fos.Graph`,
+`Connect-FosAzure` in `Fos.Azure`. A Connect takes only
 what that engine's sign-in needs, so its parameters tell you what to pass:
 
 ```powershell

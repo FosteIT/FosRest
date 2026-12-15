@@ -144,6 +144,8 @@ Set-Content -Path $upload -Value 'fosrest upload test' -NoNewline
 $results = [System.Collections.Generic.List[object]]::new()
 $engines = @{}
 try {
+    # The build's modules first, so a module's required ones (its family's Connect module) load from it.
+    $env:PSModulePath = (Join-Path $Path 'modules') + [IO.Path]::PathSeparator + $env:PSModulePath
     Import-Module (Join-Path $Path 'modules' 'FosRest.Engine') -Force
     Import-Module (Join-Path $Path 'modules' $Module) -Force
 

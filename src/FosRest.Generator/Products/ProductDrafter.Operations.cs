@@ -122,11 +122,11 @@ public static partial class ProductDrafter
     /// beside <c>/incidents/id/{id}/...</c>) is the same operation and left out; one taken by something else tries
     /// Update for Set, then the source's collision noun and path noun.
     /// </summary>
-    private static List<ResourceConfig> DraftOperations(ProductDefinition product, IReadOnlyList<SpecFile> specs, IReadOnlyDictionary<Candidate, ResourceConfig> drafted,
+    private static List<(ResourceConfig Config, SourceDefinition Source, string Path)> DraftOperations(ProductDefinition product, IReadOnlyList<SpecFile> specs, IReadOnlyDictionary<Candidate, ResourceConfig> drafted,
         DraftOptions options, DraftResult result, List<ModelSource> modelSources, CoverageNotes notes)
     {
         var log = options.Log;
-        var configs = new List<ResourceConfig>();
+        var configs = new List<(ResourceConfig Config, SourceDefinition Source, string Path)>();
         // Cmdlet name (module-qualified) → the name segments of the path behind it.
         var taken = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         static string Key(string module, string verb, string noun) => $"{module}|{verb}-{noun}";
@@ -138,7 +138,9 @@ public static partial class ProductDrafter
         }
 
         // The same across spec files (Azure's virtual machines in two of Compute's): a write another file's resource
-        // sends is that one's, and a path below another file's resource is that resource's.
+        // sends is that one's, and a path below another file's resource is that resource's - of the same source and
+        // service, not another API version's (Graph's beta beside v1.0).
+        string Scope(SourceDefinition s, string service) => $"{product.Sources.IndexOf(s)}|{service}|";
         var coveredAnywhere = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var ownersAnywhere = new Dictionary<string, List<Candidate>>(StringComparer.OrdinalIgnoreCase);
         void Own(string path, Candidate c) { if (ownersAnywhere.TryGetValue(KeyShape(path), out var list)) list.Add(c); else ownersAnywhere[KeyShape(path)] = [c]; }
@@ -148,10 +150,11 @@ public static partial class ProductDrafter
             if (c.ItemPath is null) continue;
             Own(c.ItemPath, c);
             string Cmdlet(string verb) => $"{verb}-{product.Prefix}{config.Noun}";
+            var scope = Scope(c.Source, c.Service);
             if (config.Verbs.Contains("New"))
-                coveredAnywhere.TryAdd(string.Equals(config.CreateVerb, "Put", StringComparison.OrdinalIgnoreCase) ? "put " + KeyShape(c.ItemPath) : "post " + KeyShape(c.ListPath), Cmdlet("New"));
-            if (config.Verbs.Contains("Set")) coveredAnywhere.TryAdd((config.UpdateVerb ?? "patch").ToLowerInvariant() + " " + KeyShape(c.ItemPath), Cmdlet("Set"));
-            if (config.Verbs.Contains("Remove")) coveredAnywhere.TryAdd("delete " + KeyShape(c.ItemPath), Cmdlet("Remove"));
+                coveredAnywhere.TryAdd(scope + (string.Equals(config.CreateVerb, "Put", StringComparison.OrdinalIgnoreCase) ? "put " + KeyShape(c.ItemPath) : "post " + KeyShape(c.ListPath)), Cmdlet("New"));
+            if (config.Verbs.Contains("Set")) coveredAnywhere.TryAdd(scope + (config.UpdateVerb ?? "patch").ToLowerInvariant() + " " + KeyShape(c.ItemPath), Cmdlet("Set"));
+            if (config.Verbs.Contains("Remove")) coveredAnywhere.TryAdd(scope + "delete " + KeyShape(c.ItemPath), Cmdlet("Remove"));
         }
 
         foreach (var spec in specs.OrderBy(s => s.Label, StringComparer.Ordinal))
@@ -183,7 +186,7 @@ public static partial class ProductDrafter
                 foreach (var method in WriteMethods)
                 {
                     if (!ops.Has(method) || covered.Contains(method + " " + KeyShape(path))) continue;
-                    if (coveredAnywhere.TryGetValue(method + " " + KeyShape(path), out var elsewhere))
+                    if (coveredAnywhere.TryGetValue(Scope(source, spec.RawService) + method + " " + KeyShape(path), out var elsewhere))
                         notes.Note(document, method, path, CoverageStatus.OtherSpecFile, elsewhere);
                     else writes.Add((path, method, writes.Count));
                 }
@@ -329,7 +332,7 @@ public static partial class ProductDrafter
                     notes.Note(document, method, path, CoverageStatus.Covered, $"{verb}-{product.Prefix}{noun}");
                     config.DocsUrl ??= source.DocsUrl?.Replace("{Service}", Uri.EscapeDataString(spec.RawService), StringComparison.Ordinal);
                     taken[Key(module, verb, noun)] = names;
-                    configs.Add(config);
+                    configs.Add((config, source, path));
                     if (source.Models && config.Operation?.AnswersFile != true) modelSources.Add(new ModelSource(config, document, spec.Label, spec.Service, [("Operation", op, false)]));
                 }
                 catch (Exception ex) when (ex is InvalidDataException or ArgumentException or InvalidOperationException)

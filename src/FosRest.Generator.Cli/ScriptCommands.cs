@@ -22,11 +22,12 @@ internal static class ScriptCommands
         var modulesDir = Path.Combine(outDir, "modules");
         if (!Directory.Exists(modulesDir)) throw new ArgumentException($"No modules in '{modulesDir}' - build first.");
 
-        // Every module of the build, the engine aside - or the ones named.
+        // Every module of the build with cmdlets drafted - not the engine, nor a module of Connect alone - or the ones named.
         var modules = options.TryGetValue("--module", out var named)
             ? Split(named)
             : Directory.GetDirectories(modulesDir).Select(Path.GetFileName).OfType<string>()
-                .Where(m => m != "FosRest.Engine" && File.Exists(Path.Combine(modulesDir, m, m + ".psd1"))).Order(StringComparer.OrdinalIgnoreCase).ToList();
+                .Where(m => m != "FosRest.Engine" && File.Exists(Path.Combine(modulesDir, m, m + ".psd1")) && File.Exists(Path.Combine(outDir, "ResourceConfig", m + ".json")))
+                .Order(StringComparer.OrdinalIgnoreCase).ToList();
         if (modules.Count == 0) throw new ArgumentException($"No modules in '{modulesDir}' - build first.");
 
         var failed = new List<string>();

@@ -182,6 +182,20 @@ public sealed class SourceDefinition
     /// <summary>The API version cmdlets default to. <see cref="SourceKind.AzureCatalog"/> uses each spec file's version.</summary>
     public string? ApiVersion { get; init; }
     public string Module { get; init; } = "Fos.{Engine}";
+    /// <summary>
+    /// Splits <see cref="Module"/> by path, after naming (so a noun is still one cmdlet across them all): module name →
+    /// globs (as for <see cref="Include"/>) of the list, item or operation paths it takes, the first match in file order.
+    /// What none matches stays in <see cref="Module"/>. Every module's help is its own file, so a big API split this way
+    /// imports and shows its first Get-Help in seconds, not a minute.
+    /// </summary>
+    public Dictionary<string, List<string>> Modules { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// The module holding Connect, Disconnect and Invoke-Request for this source's engine (<c>Fos.{Engine}</c>), which
+    /// every other module of the engine requires - so a family split into many modules has one of each, not one a
+    /// module. Generated whenever a module needing it is, with no resources of its own unless some go in it. Null: every
+    /// module has its own.
+    /// </summary>
+    public string? ConnectModule { get; init; }
     public string Noun { get; init; } = "{Engine}{Singular}";
     /// <summary>The noun used when the default noun is produced by more than one service (or still collides afterwards).</summary>
     public string? CollisionNoun { get; init; }

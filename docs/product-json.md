@@ -43,7 +43,7 @@ need no definition: give their name as a string.
 
 A source can have an engine of its own, as a name or a definition. That's for a family whose APIs are on different
 hosts or take different sign-ins: UniFi's cloud Site Manager beside the Network API every console serves. Each engine
-gets its own `Connect-` cmdlet.
+gets its own `Connect-` cmdlet: in every module calling it, or once, in the source's `connectModule`.
 
 ### Address and versions
 
@@ -181,6 +181,8 @@ A source is a spec, or a folder of them, and how its resources are named and gro
 | Property | Default | |
 |---|---|---|
 | `module` | `Fos.{Engine}` | The module a resource goes in. |
+| `modules` | `{}` | Splits `module` by path, once every name is settled (a noun is still one cmdlet across them all): `{ "Fos.Graph.Mail": ["/users/*/messages/**", "/me/messages/**"], ... }`. The first module with a glob matching a resource's list or item path, or an operation's path, takes it; `/users/**` takes `/users` too. What none takes stays in `module`. For an API too big for one module: each has its own help file, so it imports, and shows its first `Get-Help`, in a second or two. |
+| `connectModule` | | The module with the engine's `Connect`, `Disconnect` and `Invoke-…Request`: `Fos.{Engine}`. Every other module of the source requires it rather than having its own, so a family split into many modules has one `Connect-FosGraph`, not one a module. It is built with any module needing it (`--only Fos.Azure.Web` builds `Fos.Azure` too), and has no resources unless some go in it. |
 | `noun` | `{Engine}{Singular}` | The cmdlet noun. |
 | `collisionNoun` | | The noun when the default one is made by more than one service or spec: `TOPdesk{Service}{Parent}{Singular}`. |
 | `nouns` | `{}` | Nouns by list (or item) path as the spec writes it: `{ "/incidents/statuses": "TOPdeskIncidentStatus" }`. Use the item path when the list path is another resource's item too (Azure's `.../dnsZones/{zoneName}/{recordType}`). |

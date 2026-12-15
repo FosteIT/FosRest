@@ -130,29 +130,72 @@ public static partial class ProductDrafter
             notes.Note(c.Document, "get", c.ListPath, CoverageStatus.Missing, null, "drafting failed: " + error);
 
         var modelSources = new List<ModelSource>();
+        // Each config's source and spec paths, for the split.
+        var sourceOf = new Dictionary<ResourceConfig, (SourceDefinition Source, string[] Paths)>(ReferenceEqualityComparer.Instance);
         foreach (var c in deduped)
         {
             if (!drafted.TryGetValue(c, out var config)) continue;
             NoteResource(notes, c, config);
             if (!result.Modules.TryGetValue(c.Module, out var list)) result.Modules[c.Module] = list = [];
             list.Add(config);
+            sourceOf[config] = (c.Source, new[] { c.ListPath, c.ItemPath }.OfType<string>().ToArray());
             if (c.Source.Models && c.Source.Kind == SourceKind.SwaggerTopLevel) modelSources.Add(ResourceModelSource(c, config));
         }
 
         var withOperations = specs.Where(s => s.Source.OperationCmdlets && (VerbsOf(s.Source, options) is not { } verbs || verbs.Contains("Operations", StringComparer.OrdinalIgnoreCase))).ToList();
         if (withOperations.Count > 0)
         {
-            foreach (var config in DraftOperations(product, withOperations, drafted, options, result, modelSources, notes))
+            // In drafting order, not the concurrent dictionary's: which resource owns a path shared by shape is the first.
+            var inOrder = new Dictionary<Candidate, ResourceConfig>();
+            foreach (var c in deduped) if (drafted.TryGetValue(c, out var config)) inOrder[c] = config;
+            foreach (var (config, source, path) in DraftOperations(product, withOperations, inOrder, options, result, modelSources, notes))
             {
                 if (!result.Modules.TryGetValue(config.Module, out var list)) result.Modules[config.Module] = list = [];
                 list.Add(config);
+                sourceOf[config] = (source, [path]);
                 result.OperationCount++;
             }
         }
         if (modelSources.Count > 0) DraftModels(product, modelSources, result);
         WriteODataPaths(deduped, result);
+        SplitModules(result, sourceOf);
         result.Coverage.AddRange(Coverage(specs, notes, options));
         return result;
+    }
+
+    /// <summary>
+    /// Moves each config to the module its source's <see cref="SourceDefinition.Modules"/> gives its spec paths (matched
+    /// as include and exclude are), once every name is settled so nouns stay unique across the split, and notes its
+    /// <see cref="SourceDefinition.ConnectModule"/>. A split module gets its source module's models.
+    /// </summary>
+    internal static void SplitModules(DraftResult result, IReadOnlyDictionary<ResourceConfig, (SourceDefinition Source, string[] Paths)> sourceOf)
+    {
+        foreach (var (module, configs) in result.Modules.ToList())
+        {
+            var moved = new List<ResourceConfig>();
+            foreach (var config in configs)
+            {
+                if (!sourceOf.TryGetValue(config, out var of)) continue;
+                var (source, paths) = of;
+                if (source.ConnectModule is { } connect) config.ConnectModule = connect.Replace("{Engine}", config.Engine, StringComparison.Ordinal);
+                // /users/** takes /users too: a module of everything under a path has the path itself.
+                var target = source.Modules.FirstOrDefault(kv => kv.Value.Any(g => paths.Any(p => PathFilter.Matches(g, p) || g.EndsWith("/**", StringComparison.Ordinal) && PathFilter.Matches(g, p + "/")))).Key;
+                if (target is null || string.Equals(target, module, StringComparison.OrdinalIgnoreCase)) continue;
+                config.Module = target;
+                moved.Add(config);
+            }
+            if (moved.Count == 0) continue;
+            var stay = configs.Except(moved).ToList();
+            if (stay.Count > 0) result.Modules[module] = stay;
+            else result.Modules.Remove(module);
+            foreach (var group in moved.GroupBy(c => c.Module, StringComparer.OrdinalIgnoreCase))
+            {
+                if (result.Modules.TryGetValue(group.Key, out var list)) list.AddRange(group);
+                else result.Modules[group.Key] = [.. group];
+                if (result.Models.TryGetValue(module, out var models)) result.Models.TryAdd(group.Key, models);
+            }
+            if (stay.Count == 0) result.Models.Remove(module);
+        }
     }
 
     /// <summary>

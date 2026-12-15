@@ -15,6 +15,12 @@ public sealed class ResourceConfig
     public required string Module { get; set; }
     /// <summary>The engine its requests go to.</summary>
     public required string Engine { get; set; }
+    /// <summary>
+    /// The module with the engine's Connect, Disconnect and Invoke-Request, which this one requires; null when the module
+    /// has its own (<see cref="Products.SourceDefinition.ConnectModule"/>).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ConnectModule { get; set; }
     /// <summary>A folder for its generated files, e.g. <c>API/Users</c>.</summary>
     public string Area { get; set; } = "API";
     /// <summary>The cmdlet noun after the prefix: <c>TOPdeskIncident</c> makes <c>Get-FosTOPdeskIncident</c>.</summary>

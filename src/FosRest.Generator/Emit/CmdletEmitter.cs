@@ -516,7 +516,9 @@ internal static partial class CmdletEmitter
         w.Line($"public void OnImport() => {m.ClientClass}.RegisterEngines(FosRestContext.Default, replace: true);");
         w.Close();
 
-        foreach (var engine in m.Engines)
+        // Whose cmdlets a session serves: the module's, or every module that requires it for its Connect.
+        var served = m.IsConnectModule ? $"{m.ModuleName} and every module requiring it" : m.ModuleName;
+        foreach (var engine in m.SessionEngines)
         {
             var literal = Naming.Literal(engine);
             var noun = Naming.Literal($"{m.Prefix}{engine}");
@@ -554,7 +556,7 @@ internal static partial class CmdletEmitter
             if (!entra) connectExamples.Add((SignIn(config?.AuthScheme).Item1 + (hostless ? " -SkipCertificateCheck" : "") + " -PassThru",
                 hostless ? "Connects to a device on a self-signed certificate, and shows the session (without secrets)." : "Connects and shows the session (without secrets)."));
             w.Line().CmdletDoc($"Signs in to {engine}, so this module's cmdlets need no credentials of their own.",
-                [$"Keeps one {engine} session for this process; every {m.ModuleName} cmdlet uses it until {disconnect}. OAuth2 sessions refresh their token silently before it expires." +
+                [$"Keeps one {engine} session for this process; every cmdlet of {served} uses it until {disconnect}. OAuth2 sessions refresh their token silently before it expires." +
                  (hostless ? $" {engine} has no fixed host, so -BaseUrl names yours." : "") +
                  (parameters is null || entra ? "" : $" For a sign-in this cmdlet doesn't take, Connect-FosRestSession -Engine {engine} takes every one.")],
                 connectExamples);
@@ -593,7 +595,7 @@ internal static partial class CmdletEmitter
                 w.Close();
             }
 
-            w.Line().CmdletDoc($"Ends the {engine} session.", [$"Forgets the session {connect} made; {m.ModuleName} cmdlets need a new one after this."],
+            w.Line().CmdletDoc($"Ends the {engine} session.", [$"Forgets the session {connect} made; the cmdlets of {served} need a new one after this."],
                 [($"Disconnect-{m.Prefix}{engine}", "Ends the session.")]);
             w.Line($"[Cmdlet(VerbsCommunications.Disconnect, {noun})]");
             w.Line($"public sealed class Disconnect{id}Command : DisconnectSessionCmdletBase {{ protected override string TargetEngine => {literal}; }}");
