@@ -123,7 +123,7 @@ public static partial class ProductDrafter
     /// Update for Set, then the source's collision noun and path noun.
     /// </summary>
     private static List<ResourceConfig> DraftOperations(ProductDefinition product, IReadOnlyList<SpecFile> specs, IReadOnlyDictionary<Candidate, ResourceConfig> drafted,
-        DraftOptions options, DraftResult result, List<ModelSource> modelSources)
+        DraftOptions options, DraftResult result, List<ModelSource> modelSources, CoverageNotes notes)
     {
         var log = options.Log;
         var configs = new List<ResourceConfig>();
@@ -157,12 +157,18 @@ public static partial class ProductDrafter
                 if (config.Verbs.Contains("Remove")) covered.Add("delete " + KeyShape(c.ItemPath));
             }
 
-            // Every other write; the same one by another key once - the fewest placeholders, then the shortest path.
+            // Every other write, and every read of a file (an image, a PDF) - no resource reads those; the same one by
+            // another key once - the fewest placeholders, then the shortest path.
             var writes = new List<(string Path, string Method, int Order)>();
             foreach (var (path, ops) in paths!)
+            {
+                if (!PathFilter.Keep(source, null, path)) continue;
                 foreach (var method in WriteMethods)
-                    if (ops.Has(method) && PathFilter.Keep(source, null, path) && !covered.Contains(method + " " + KeyShape(path)))
+                    if (ops.Has(method) && !covered.Contains(method + " " + KeyShape(path)))
                         writes.Add((path, method, writes.Count));
+                if (ops.Has("get") && !SwaggerTopLevel.ReturnsJson(document, ops.Prop("get")))
+                    writes.Add((path, "get", writes.Count));
+            }
             var kept = writes.GroupBy(w => w.Method + " " + KeyShape(w.Path))
                 .Select(g => g.OrderBy(w => w.Path.Count(ch => ch == '{')).ThenBy(w => w.Path.Length).ThenBy(w => w.Order).First())
                 // Names go to the plainest paths first: /assets/{assetId}/archive before /assets/templateId/{templateId}/{assetId}/archive.
@@ -176,12 +182,13 @@ public static partial class ProductDrafter
                 if (segments.Count == 0) continue;
 
                 // An action at the end - /incidents/id/{id}/archive, /reservations/{id}/participants/add - unless it can be read.
-                string? verb = null, suffix = "";
+                string? verb = method == "get" ? "Get" : null, suffix = "", action = null;
                 var word = FirstWord(segments[^1]);
                 if (segments.Count >= 2 && !PathShape.IsPlaceholder(segments[^1]) && !paths.Prop(path).Has("get") && ActionVerbs.TryGetValue(word, out var actionVerb))
                 {
                     verb = actionVerb;
                     suffix = actionVerb == "Invoke" ? Naming.PascalCase(segments[^1]) : Naming.PascalCase(segments[^1][word.Length..]);
+                    action = segments[^1];
                     segments.RemoveAt(segments.Count - 1);
                 }
                 var isItem = PathShape.IsPlaceholder(segments[^1]);
@@ -206,9 +213,13 @@ public static partial class ProductDrafter
                         || (collection[^1].Equals(placeholder, StringComparison.OrdinalIgnoreCase) && KeyWords.Any(k => placeholder.EndsWith(k, StringComparison.OrdinalIgnoreCase)))))
                         collection.RemoveAt(collection.Count - 1);
                 }
+                // The action the only name (Cloudflare's /v1/verify): it names the cmdlet, Invoke-FosCloudflareVerify.
+                if (action is not null && suffix.Length == 0 && PathShape.NameSegments("/" + string.Join("/", collection)).Count == 0)
+                    (collection, verb, action) = ([.. segments, action], "Invoke", null);
                 if (collection.Count == 0 || PathShape.NameSegments("/" + string.Join("/", collection)).Count == 0)
                 {
                     log.Warn($"{label}: nothing in the path to name a cmdlet after - no cmdlet.");
+                    notes.Note(document, method, path, CoverageStatus.Missing, null, "nothing in the path to name a cmdlet after");
                     continue;
                 }
 
@@ -221,6 +232,7 @@ public static partial class ProductDrafter
                 catch (ArgumentException ex)
                 {
                     result.DiscoveryFailures.Add(new DraftFailure("", "", path, $"{spec.Label}: {ex.Message}"));
+                    notes.Note(document, method, path, CoverageStatus.Missing, null, ex.Message);
                     continue;
                 }
                 var module = owner?.Module ?? made.Module;
@@ -230,20 +242,37 @@ public static partial class ProductDrafter
                 if (owner is null && source.NounFromOperationId && OperationIdName(op, product.EngineOf(source).Name) is { } named)
                     (verb, nouns) = (named.Verb, [named.Noun]);
                 string[] verbs = verb == "Set" ? ["Set", "Update"] : [verb];
+                // A file read beside a resource's JSON one of the same name (Get-FosTOPdeskIncidentImage lists the
+                // images): the file's is ...File, and never the same as the resource's.
+                if (method == "get")
+                    nouns = nouns.SelectMany(n => taken.TryGetValue(Key(module, "Get", n), out var by) && !by.StartsWith("file:", StringComparison.Ordinal) ? new[] { n, n + "File" } : [n])
+                        .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
-                var names = Names(path);
+                var names = (method == "get" ? "file:" : "") + Names(path);
+                // The names to try, in order. An action the verb alone named, its name taken by another (/user/guest/sms
+                // beside /user/guest/email, both Send), names the action too before any other noun - the same resource's:
+                // Send-...UserGuestSms; Invoke-...SwitchStackRemove beside the stack's own Remove.
+                var tries = new List<(string[] Verbs, string Noun)> { (verbs, nouns[0]) };
+                if (action is not null && suffix.Length == 0 && !nouns[0].EndsWith(Naming.PascalCase(action), StringComparison.OrdinalIgnoreCase))
+                {
+                    var actionName = Naming.PascalCase(action);
+                    tries.Add(([string.Equals(actionName, verb, StringComparison.OrdinalIgnoreCase) ? "Invoke" : verb], nouns[0] + actionName));
+                }
+                tries.AddRange(nouns.Skip(1).Select(n => (verbs, n)));
                 string? noun = null;
                 var same = false;
-                foreach (var n in nouns)
+                foreach (var (vs, n) in tries)
                 {
-                    var free = verbs.FirstOrDefault(v => !taken.ContainsKey(Key(module, v, n)));
+                    var free = vs.FirstOrDefault(v => !taken.ContainsKey(Key(module, v, n)));
                     if (free is not null) { (noun, verb) = (n, free); break; }
-                    if (verbs.Any(v => taken[Key(module, v, n)] == names)) { same = true; break; }
+                    if (vs.Any(v => taken.GetValueOrDefault(Key(module, v, n)) == names)) { same = true; break; }
                 }
                 if (noun is null)
                 {
                     if (same) log.Info($"{label}: the same as {verbs[0]}-{product.Prefix}{nouns[0]} by another key or method - no cmdlet of its own.");
                     else log.Warn($"{label}: {verbs[0]}-{product.Prefix}{nouns[0]} and its alternatives are taken - no cmdlet.");
+                    notes.Note(document, method, path, same ? CoverageStatus.SameByAnotherKey : CoverageStatus.Missing, $"{verbs[0]}-{product.Prefix}{nouns[0]}",
+                        same ? null : $"{verbs[0]}-{product.Prefix}{nouns[0]} and its alternatives are taken");
                     continue;
                 }
 
@@ -256,15 +285,21 @@ public static partial class ProductDrafter
                         Prefix = product.Prefix, QueryStyle = source.QueryParameters, HiddenQueryParameters = source.HiddenQueryParameters.Concat(source.OffsetParameters).ToList(),
                         Nested = source.NestedResources, SubjectParam = subject,
                     }, log);
-                    if (config is null) continue;
+                    if (config is null)
+                    {
+                        notes.Note(document, method, path, CoverageStatus.Missing, null, "drafting the operation gave no cmdlet (see the log)");
+                        continue;
+                    }
+                    notes.Note(document, method, path, CoverageStatus.Covered, $"{verb}-{product.Prefix}{noun}");
                     config.DocsUrl ??= source.DocsUrl?.Replace("{Service}", Uri.EscapeDataString(spec.RawService), StringComparison.Ordinal);
                     taken[Key(module, verb, noun)] = names;
                     configs.Add(config);
-                    if (source.Models) modelSources.Add(new ModelSource(config, document, spec.Label, spec.Service, [("Operation", op, false)]));
+                    if (source.Models && config.Operation?.AnswersFile != true) modelSources.Add(new ModelSource(config, document, spec.Label, spec.Service, [("Operation", op, false)]));
                 }
                 catch (Exception ex) when (ex is InvalidDataException or ArgumentException or InvalidOperationException)
                 {
                     result.DraftFailures.Add(new DraftFailure(module, noun, path, ex.Message));
+                    notes.Note(document, method, path, CoverageStatus.Missing, null, "drafting failed: " + ex.Message);
                 }
             }
         }

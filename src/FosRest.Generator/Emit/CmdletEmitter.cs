@@ -170,7 +170,8 @@ internal static partial class CmdletEmitter
     /// <summary>
     /// An operation cmdlet: its path parameters (mandatory), query parameters, and body - a parameter per property sent
     /// only when given, -Body, or file paths and form fields. -WhatIf and -Confirm name the request; a DELETE (or a
-    /// Remove) asks by default.
+    /// Remove) asks by default. An answer that is a file is written to -OutFile, else output as a download; a GET of
+    /// one changes nothing and so has no -WhatIf.
     /// </summary>
     public static string Operation(ModuleModel m, OperationModel o)
     {
@@ -183,7 +184,10 @@ internal static partial class CmdletEmitter
 
         OperationHelp(w, m, o);
         var impact = op.Method == "DELETE" || op.Verb == "Remove" ? "High" : "Medium";
-        w.Line($"[Cmdlet({Naming.Literal(op.Verb)}, {Naming.Literal(o.Noun)}, SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.{impact})]"); OutputType(w, m, c, ("Operation", null));
+        var reads = op.Method == "GET";
+        w.Line(reads ? $"[Cmdlet({Naming.Literal(op.Verb)}, {Naming.Literal(o.Noun)})]" : $"[Cmdlet({Naming.Literal(op.Verb)}, {Naming.Literal(o.Noun)}, SupportsShouldProcess = true, ConfirmImpact = ConfirmImpact.{impact})]");
+        if (op.AnswersFile) w.Line("[OutputType(typeof(FosRestDownload), typeof(global::System.IO.FileInfo))]");
+        else OutputType(w, m, c, ("Operation", null));
         w.Open($"public sealed class {o.CommandClass} : FosRestOperationCmdlet");
         w.Line($"public {o.CommandClass}() => base.APIVersion = {Naming.Literal(string.IsNullOrEmpty(c.ApiVersion) ? null : c.ApiVersion)};");
         foreach (var name in o.PathParams)
@@ -216,6 +220,16 @@ internal static partial class CmdletEmitter
                 w.Line(op.BodyRequired ? "[Parameter(Mandatory = true)]" : "[Parameter]");
                 w.Line("public object? Body { get; set; }");
                 break;
+            case OperationBodies.Text:
+                w.Line().Doc($"<para type=\"description\">{Naming.XmlDoc($"The request body, as it is: sent as {op.ContentType}.")}</para>");
+                w.Line(op.BodyRequired ? "[Parameter(Mandatory = true)]" : "[Parameter]");
+                w.Line("public string? Body { get; set; }");
+                break;
+            case OperationBodies.Binary:
+                w.Line().Doc($"<para type=\"description\">{Naming.XmlDoc($"The file whose bytes are the request body (its path), sent as {op.ContentType}.")}</para>");
+                w.Line(op.BodyRequired ? "[Parameter(Mandatory = true)]" : "[Parameter]");
+                w.Line("public string? InFile { get; set; }");
+                break;
             case OperationBodies.Multipart:
                 foreach (var f in o.FormFields)
                 {
@@ -227,6 +241,12 @@ internal static partial class CmdletEmitter
                 }
                 break;
         }
+        if (op.AnswersFile)
+        {
+            w.Line().Doc("<para type=\"description\">Where to write the answer, a file: a path, or a folder to write it into by the name the API suggests. Without it, the download is output - its bytes, content type and name.</para>");
+            w.Line("[Parameter]");
+            w.Line("public string? OutFile { get; set; }");
+        }
 
         w.Line().Open("protected override global::System.Threading.Tasks.Task ProcessRecordAsync()");
         // -WhatIf: What if: Performing the operation "PUT" on target "TOPdesk /tas/api/incidents/id/x1/archive".
@@ -234,7 +254,7 @@ internal static partial class CmdletEmitter
         // Without the optional prefix's parameter, the path the request goes to instead (FortiManager's global database).
         if (c.OptionalPrefix is { } prefix && prefix.PathWithout(op.PathTemplate) is { } without)
             target = $"(string.IsNullOrEmpty(this.{Naming.Identifier(prefix.Param)}) ? {CodeWriter.PathExpression(without, p => "this." + Naming.Identifier(p))} : {target})";
-        w.Line($"if (!base.ShouldProcess({Naming.Literal(c.Engine + " ")} + {target}, {Naming.Literal(op.Method)})) return global::System.Threading.Tasks.Task.CompletedTask;");
+        if (!reads) w.Line($"if (!base.ShouldProcess({Naming.Literal(c.Engine + " ")} + {target}, {Naming.Literal(op.Method)})) return global::System.Threading.Tasks.Task.CompletedTask;");
         var bodyArg = "";
         switch (op.Body)
         {
@@ -249,6 +269,14 @@ internal static partial class CmdletEmitter
                 break;
             case OperationBodies.Json:
                 bodyArg = op.BodyRequired ? "base.ToJsonBody(this.Body)!, " : "base.ToJsonBody(this.Body), ";
+                break;
+            case OperationBodies.Text:
+                bodyArg = op.BodyRequired ? "this.Body!, " : "this.Body, ";
+                break;
+            case OperationBodies.Binary:
+                // Read whole, as the engine sends it: nothing left open.
+                w.Line("var body = this.InFile is { } inFile ? new global::System.IO.MemoryStream(global::System.IO.File.ReadAllBytes(base.ResolvePath(inFile))) : null;");
+                bodyArg = op.BodyRequired ? "body!, " : "body, ";
                 break;
             case OperationBodies.Multipart:
                 w.Line("var body = new FosRestMultipartBody();");
@@ -268,7 +296,8 @@ internal static partial class CmdletEmitter
         }
         var query = BuildQuery(w, o.QueryClass, o.Query, "query");
         var pathArgs = string.Concat(o.PathParams.Select(p => $"this.{Naming.Identifier(p)}, "));
-        w.Line($"return base.WriteResultAsync(new {m.ClientClass}(base.FosRest, base.EngineHost).Operations.{m.JsonMethodName(o)}({pathArgs}{bodyArg}{query}base.APIVersion, base.CancellationToken){m.ShapeArgument(c, "Operation")});");
+        var call = $"new {m.ClientClass}(base.FosRest, base.EngineHost).Operations.{m.JsonMethodName(o)}({pathArgs}{bodyArg}{query}base.APIVersion, base.CancellationToken)";
+        w.Line(op.AnswersFile ? $"return base.WriteDownloadAsync({call}, this.OutFile);" : $"return base.WriteResultAsync({call}{m.ShapeArgument(c, "Operation")});");
         w.Close().Close();
         return w.ToString();
     }
@@ -285,14 +314,21 @@ internal static partial class CmdletEmitter
             OperationBodies.Properties => " Only the parameters given go into the request body.",
             OperationBodies.Json => " -Body is the request body.",
             OperationBodies.Multipart => " Files are uploaded as multipart/form-data.",
+            OperationBodies.Text => $" -Body is the request body, sent as {op.ContentType}.",
+            OperationBodies.Binary => $" -InFile's bytes are the request body, sent as {op.ContentType}.",
             _ => "",
         };
         var confirm = op.Method == "DELETE" || op.Verb == "Remove" ? " It asks first unless -Confirm:$false." : "";
+        var answer = op.AnswersFile ? " The answer is a file: written to -OutFile, else output as a download (Content, ContentType, FileName, SaveAsync);" : " Writes the answer;";
+        var whatIf = op.Method == "GET" ? "" : " -WhatIf shows the request without sending it.";
         var example = o.CmdletName + string.Concat(o.PathParams.Select(p => $" -{p} <{p}>"))
             + (op.Body == OperationBodies.Json && op.BodyRequired ? " -Body @{ ... }" : "")
-            + string.Concat(o.FormFields.Where(f => f.Config.Required).Select(f => $" -{f.ParameterName} {(f.Config.File ? "./file.pdf" : $"<{f.ParameterName}>")}"));
+            + (op.Body == OperationBodies.Text && op.BodyRequired ? " -Body '...'" : "")
+            + (op.Body == OperationBodies.Binary && op.BodyRequired ? " -InFile ./file" : "")
+            + string.Concat(o.FormFields.Where(f => f.Config.Required).Select(f => $" -{f.ParameterName} {(f.Config.File ? "./file.pdf" : $"<{f.ParameterName}>")}"))
+            + (op.AnswersFile ? " -OutFile ./" : "");
         w.CmdletDoc(synopsis,
-            [spec, $"{op.Method} {op.PathTemplate}.{sends} Writes the answer; a failure is an error. -WhatIf shows the request without sending it.{confirm}"],
+            [spec, $"{op.Method} {op.PathTemplate}.{sends}{answer} a failure is an error.{whatIf}{confirm}"],
             [(example, synopsis)],
             c.DocsUrl,
             $"Generated by FosRest from {Possessive(c.Engine)} API description. Requests go through the Connect-{m.Prefix}{c.Engine} session.");

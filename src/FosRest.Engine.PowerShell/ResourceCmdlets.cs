@@ -148,6 +148,20 @@ public abstract class FosRestOperationCmdlet : FosRestResourceCmdlet
     protected Task WriteResultAsync(Task<JsonNode?> result) => WriteResultAsync(result, null);
     protected async Task WriteResultAsync(Task<JsonNode?> result, Type? shape) => WriteResult(await result, shape);
 
+    /// <summary>
+    /// An answer that isn't JSON: with <paramref name="outFile"/>, written there (into it, by the suggested name, if
+    /// it is a folder) and the file written to the pipeline; without, the download itself - bytes, type and name.
+    /// </summary>
+    protected async Task WriteDownloadAsync(Task<FosRestDownload?> download, string? outFile)
+    {
+        if (await download is not { } file) return;
+        if (string.IsNullOrEmpty(outFile)) { WriteObject(file); return; }
+        var path = ResolvePath(outFile);
+        if (Directory.Exists(path)) path = Path.Combine(path, file.FileName ?? "download");
+        await file.SaveAsync(path, CancellationToken);
+        WriteObject(new FileInfo(path));
+    }
+
     /// <summary>-Body as JSON: a string is taken as JSON text (or, if it isn't any, as a JSON string); anything else is converted.</summary>
     protected JsonNode? ToJsonBody(object? value)
     {

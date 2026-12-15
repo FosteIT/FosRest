@@ -20,11 +20,21 @@ parameters. `generate` writes the C# projects from those configs and compiles th
 review what a `product.json` change does, and `generate` to build from configs you edited by hand
 (see [How it works](how-it-works.md#resource-configs)).
 
+A draft ends by accounting for every operation in the specs:
+
+```
+Operations: 582 of 588 have a cmdlet (47 through a twin), 6 excluded, 0 not among the verbs asked for, 0 missing
+```
+
+"Through a twin" is an operation another cmdlet sends by another key (`/incidents/number/{number}` beside
+`/incidents/id/{id}`). Excluded ones are left out by `exclude` or `include`, and the missing ones are listed with the
+reason - all of them with `--verbose`, and in `ResourceConfig/coverage.md`.
+
 Everything goes under `--out` (default: `out/` beside the product file):
 
 | Folder | What |
 |---|---|
-| `ResourceConfig/` | `<Module>.json` per module, and `Models/<Module>.json` with the typed models |
+| `ResourceConfig/` | `<Module>.json` per module, `Models/<Module>.json` with the typed models, and `coverage.md`: every operation of the specs and the cmdlet that sends it, or why none does |
 | `src/` | the generated projects: the client library and `<Module>.PowerShell` per module, and a solution |
 | `modules/` | importable modules, with `FosRest.Engine` beside them |
 | `packages/` | the client libraries' NuGet packages, with `--pack` |
@@ -67,10 +77,11 @@ Starts a fake API on localhost, connects each engine to it with a made-up creden
 cmdlets against it, one PowerShell process per module:
 
 - every Get cmdlet, as a list and by id;
-- every write (New, Set, Remove and the operation cmdlets) once with `-WhatIf`, which must send nothing, then for real.
+- every write (New, Set, Remove and the operation cmdlets) once with `-WhatIf`, which must send nothing, then for real;
+- every download, whose output must be the file.
 
 Each request is checked against the drafted resource config: the method, the path with every placeholder filled, the
-credential header, and a write's body (the property given, `-Body`, or the uploaded file). JSON-RPC engines are answered
+credential header, and a write's body (the property given, `-Body` as JSON or as text, or the uploaded file). JSON-RPC engines are answered
 in envelopes and checked inside them. Nothing reaches a real API, so writes are safe to test. Failures and a summary
 are written; the build's `out` folder needs its `ResourceConfig/` and `modules/`.
 

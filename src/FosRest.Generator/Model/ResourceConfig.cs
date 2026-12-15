@@ -160,7 +160,7 @@ public sealed class OperationConfig
     public required string PathTemplate { get; set; }
     /// <summary>What the request sends: see <see cref="OperationBodies"/>.</summary>
     public string Body { get; set; } = OperationBodies.None;
-    /// <summary>A <see cref="OperationBodies.Json"/> or <see cref="OperationBodies.Multipart"/> body the spec requires.</summary>
+    /// <summary>A body the spec requires: -Body, -InFile or a file field mandatory.</summary>
     public bool BodyRequired { get; set; }
     /// <summary>A JSON content type other than <c>application/json</c>, when the spec takes only that.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -171,6 +171,11 @@ public sealed class OperationConfig
     /// <summary>For a JSON-RPC engine: the method sent, when it isn't the one <see cref="Method"/> stands for (FortiManager's exec, clone, move).</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? RpcMethod { get; set; }
+    /// <summary><see cref="OperationAnswers.File"/> when the answer isn't JSON (an image, a PDF): the cmdlet takes -OutFile. Null: JSON.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Answer { get; set; }
+    /// <summary>Whether the answer is a file rather than JSON.</summary>
+    [JsonIgnore] public bool AnswersFile => string.Equals(Answer, OperationAnswers.File, StringComparison.OrdinalIgnoreCase);
 }
 
 /// <summary>A multipart form field and the cmdlet parameter it becomes: a file's path, or a value.</summary>
@@ -190,6 +195,14 @@ public sealed class FormFieldConfig
     public string? Description { get; set; }
 }
 
+/// <summary>What an operation answers with, when it isn't JSON.</summary>
+public static class OperationAnswers
+{
+    /// <summary>Bytes - an image, a PDF, a script: returned as a download, or written to -OutFile.</summary>
+    public const string File = "File";
+}
+
+/// <summary>How an operation sends its body.</summary>
 public static class OperationBodies
 {
     /// <summary>No body.</summary>
@@ -200,6 +213,10 @@ public static class OperationBodies
     public const string Json = "Json";
     /// <summary><c>multipart/form-data</c>: files and fields.</summary>
     public const string Multipart = "Multipart";
+    /// <summary>Text as it is - a SQL query, a script - as -Body, sent as <see cref="OperationConfig.ContentType"/> (<c>text/plain</c>).</summary>
+    public const string Text = "Text";
+    /// <summary>A file's bytes as they are, from -InFile, sent as <see cref="OperationConfig.ContentType"/> (<c>application/octet-stream</c>).</summary>
+    public const string Binary = "Binary";
 }
 
 /// <summary>A query parameter a spec declares, and the cmdlet parameter it becomes.</summary>

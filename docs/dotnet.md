@@ -38,6 +38,15 @@ Path placeholders come first (`ListAsync(siteId)`), then a query object for the 
 `apiVersion` and a `CancellationToken`. A body is a class of the resource's properties, and only the ones you set are
 sent. Operation cmdlets' calls are on `client.Operations`: `InvokeIncidentArchiveAsync(...)`.
 
+An operation whose answer is a file returns a `FosRestDownload` - `Content` (the bytes), `ContentType`, `FileName` (the
+name the API suggests, never a path) and `SaveAsync(path)` - or null for a 404 the engine tolerates. A body that is a
+file's bytes is a `Stream`; one that is text as it is, a `string`:
+
+```csharp
+var snapshot = await unifi.Operations.GetUniFiProtectCameraSnapshotAsync(cameraId);
+if (snapshot is not null) await snapshot.SaveAsync("snapshot.jpg");
+```
+
 `ConnectOptions` holds what any sign-in needs (`ApiKey`, `Username`/`Password`, `TenantId`, `ClientId`, `ClientSecret`,
 `RefreshToken`, `BaseUrl`, `AuthScheme` to pick one of the engine's other schemes); set the ones the engine's scheme
 uses. See [Signing in](authentication.md).

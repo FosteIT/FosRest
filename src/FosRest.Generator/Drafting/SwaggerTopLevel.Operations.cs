@@ -33,21 +33,17 @@ public static partial class SwaggerTopLevel
     }
 
     /// <summary>
-    /// One non-GET operation as an operation cmdlet's config: its path parameters, query parameters and body - a JSON
-    /// object's properties as parameters, any other JSON as -Body, or multipart files and fields. Null, with the reason
-    /// logged, for what a cmdlet can't send or show: a URL-encoded or other non-JSON body, a multipart body whose parts
-    /// the spec doesn't name, or an answer that isn't JSON.
+    /// One operation as an operation cmdlet's config: its path parameters, query parameters and body - a JSON object's
+    /// properties as parameters, any other JSON as -Body, or multipart files and fields (a body whose parts the spec
+    /// doesn't name is one file, <c>file</c>). An answer that isn't JSON is a file: <see cref="OperationAnswers.File"/>.
+    /// Text (<c>text/plain</c>) is -Body as it is; any other content type a file's bytes, -InFile. Null, with the reason
+    /// logged, for a body a cmdlet can't send: a URL-encoded form.
     /// </summary>
     public static ResourceConfig? DraftOperation(JsonObject document, OperationRequest r, IDraftLog log)
     {
         var method = r.Method.ToLowerInvariant();
         var op = document.Obj("paths").Prop(r.Path).Prop(method) ?? throw new InvalidDataException($"{r.Method.ToUpperInvariant()} {r.Path} not found.");
         var label = $"{r.Method.ToUpperInvariant()} {r.Path}";
-        if (!ReturnsJson(document, op))
-        {
-            log.Info($"{label}: answers with something other than JSON - no cmdlet.");
-            return null;
-        }
 
         var basePath = BasePath(document, r.ServerVariableParams, r.Server);
         if (r.ServerPathOnly) basePath = PathOnly(basePath);
@@ -65,6 +61,7 @@ public static partial class SwaggerTopLevel
         var pathParams = Naming.PathParams(path);
 
         var operation = new OperationConfig { Verb = r.Verb, Method = method.ToUpperInvariant(), PathTemplate = basePath + path, RpcMethod = rpcMethod };
+        if (!ReturnsJson(document, op)) operation.Answer = OperationAnswers.File;
         var properties = new List<PropertyConfig>();
         if (!Body(document, op, operation, properties, label, log)) return null;
         properties = properties.Where(p => !pathParams.Contains(p.Param, StringComparer.OrdinalIgnoreCase)).ToList();
@@ -109,8 +106,8 @@ public static partial class SwaggerTopLevel
                 var json = consumes.FirstOrDefault(c => c.Contains("json", StringComparison.OrdinalIgnoreCase));
                 if (json is null)
                 {
-                    log.Warn($"{label}: takes {string.Join(", ", consumes)}, not JSON - no cmdlet.");
-                    return false;
+                    operation.BodyRequired = IsTrue(bodyParam.Prop("required"));
+                    return Raw(consumes, operation, label, log);
                 }
                 operation.ContentType = json;
             }
@@ -159,13 +156,17 @@ public static partial class SwaggerTopLevel
         {
             var schema = content[multipart].Prop("schema");
             if (schema.Str("$ref") is { } schemaRef) schema = Json.ResolveRef(document, schemaRef);
+            operation.Body = OperationBodies.Multipart;
             if (schema.Obj("properties") is not { Count: > 0 } parts)
             {
-                log.Warn($"{label}: a multipart body whose parts the spec doesn't name - no cmdlet.");
-                return false;
+                // Parts the spec doesn't name (no schema, or the body a binary string): one file, by the usual name.
+                operation.FormFields.Add(new FormFieldConfig
+                {
+                    Name = "file", Param = "File", File = true, Required = operation.BodyRequired, Description = schema.Str("description") ?? requestBody.Str("description"),
+                });
+                return true;
             }
             var required = schema.Arr("required")?.Select(n => n.AsString()).OfType<string>().ToHashSet(StringComparer.Ordinal) ?? [];
-            operation.Body = OperationBodies.Multipart;
             foreach (var (name, part) in parts)
             {
                 var isArray = part.SchemaType() == "array";
@@ -177,6 +178,25 @@ public static partial class SwaggerTopLevel
                     Required = required.Contains(name), Description = part.Str("description"),
                 });
             }
+            return true;
+        }
+        return Raw(types, operation, label, log);
+    }
+
+    /// <summary>
+    /// A body that is neither JSON nor multipart: text as it is (<c>text/*</c>) or a file's bytes (anything else but a
+    /// URL-encoded form, which no cmdlet sends).
+    /// </summary>
+    private static bool Raw(IReadOnlyList<string> types, OperationConfig operation, string label, IDraftLog log)
+    {
+        if (types.FirstOrDefault(t => t.StartsWith("text/", StringComparison.OrdinalIgnoreCase)) is { } text)
+        {
+            (operation.Body, operation.ContentType) = (OperationBodies.Text, text);
+            return true;
+        }
+        if (types.FirstOrDefault(t => !t.StartsWith("application/x-www-form-urlencoded", StringComparison.OrdinalIgnoreCase)) is { } bytes)
+        {
+            (operation.Body, operation.ContentType) = (OperationBodies.Binary, bytes.StartsWith("*/*", StringComparison.Ordinal) ? "application/octet-stream" : bytes);
             return true;
         }
         log.Warn($"{label}: takes {string.Join(", ", types)} - no cmdlet.");

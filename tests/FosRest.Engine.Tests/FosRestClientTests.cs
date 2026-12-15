@@ -23,6 +23,33 @@ public class FosRestClientTests
     private static FosRestRequest Get(string resource) => new() { Engine = "Test", Resource = resource };
 
     [Fact]
+    public async Task Downloads_a_file_answer_with_its_type_and_name()
+    {
+        var (http, ctx) = await Connected(Engine(), _ =>
+        {
+            var response = new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent([0x89, 0x50, 0x4E, 0x47]) };
+            response.Content.Headers.ContentType = new("image/png");
+            response.Content.Headers.ContentDisposition = new("attachment") { FileName = "\"../snap shot.png\"" };
+            return response;
+        });
+
+        var file = await ctx.Client.DownloadAsync(Get("/cameras/c1/snapshot"));
+
+        Assert.NotNull(file);
+        Assert.Equal([0x89, 0x50, 0x4E, 0x47], file.Content);
+        Assert.Equal("image/png", file.ContentType);
+        Assert.Equal("snap shot.png", file.FileName);   // the name alone, never a path
+        Assert.Equal("secret", http.Requests[0].Headers["X-Key"]);
+        var path = Path.Combine(Path.GetTempPath(), $"fosrest-download-{Guid.NewGuid():N}.png");
+        try
+        {
+            await file.SaveAsync(path);
+            Assert.Equal(file.Content, await File.ReadAllBytesAsync(path));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task Follows_body_next_links_and_unwraps_items()
     {
         var (http, ctx) = await Connected(Engine(e => e with { NextLinkPath = ["@odata.nextLink"] }), r => r.Url.Contains("page2")

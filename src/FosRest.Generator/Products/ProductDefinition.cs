@@ -165,6 +165,11 @@ public sealed class SourceDefinition
     public List<string> Include { get; init; } = [];
     /// <summary>Leave out resources whose list or item path matches one of these globs.</summary>
     public List<string> Exclude { get; init; } = [];
+    /// <summary>
+    /// Paths (globs, as for <see cref="Exclude"/>) whose GET answers with a file - an image, a download - whatever the
+    /// spec says: TOPdesk's <c>/**/download</c>, documented as <c>*/*</c>. Each becomes a cmdlet with -OutFile.
+    /// </summary>
+    public List<string> FileAnswers { get; init; } = [];
     /// <summary>Only these verbs (e.g. <c>["Get"]</c> for a read-only module). Null: whatever the spec supports.</summary>
     public List<string>? Verbs { get; init; }
     /// <summary><c>English</c> (default): <c>branches</c> → <c>Branch</c>, <c>statuses</c> → <c>Status</c>. <c>Naive</c>: the PowerShell generator's rule, for its nouns.</summary>

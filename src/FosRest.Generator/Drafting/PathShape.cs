@@ -73,11 +73,12 @@ internal static partial class PathShape
         var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
         for (var i = 0; i < segments.Length; i++)
         {
-            if (!IsPlaceholder(segments[i])) continue;
-            var token = segments[i][1..^1];
+            // Every placeholder of the segment: one, or a key of several ({event_t}.{event_n}).
+            if (!segments[i].Contains('{')) continue;
             var collection = Enumerable.Range(0, i).Reverse().Select(j => (j, s: segments[j]))
                 .FirstOrDefault(x => !IsPlaceholder(x.s) && !VersionRegex().IsMatch(x.s) && !IsKeySegment(segments, x.j)).s;
-            names[token] = Name(token, collection, isTrailing: token == trailing);
+            foreach (var token in PlaceholderRegex().Matches(segments[i]).Select(m => m.Value[1..^1]))
+                names[token] = Name(token, collection, isTrailing: token == trailing);
         }
         return names;
     }

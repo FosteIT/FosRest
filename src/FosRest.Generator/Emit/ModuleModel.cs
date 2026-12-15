@@ -386,7 +386,7 @@ public sealed class OperationModel
     public required IReadOnlyList<QueryModel> Query { get; init; }
     public required IReadOnlyList<PropertyModel> Properties { get; init; }
     public required IReadOnlyList<FormFieldModel> FormFields { get; init; }
-    /// <summary>Post, Put, Patch or Delete - <c>HttpMethod.Put</c>.</summary>
+    /// <summary>Get, Post, Put, Patch or Delete - <c>HttpMethod.Put</c>.</summary>
     public string HttpMethod => Naming.PascalCase(Operation.Method.ToLowerInvariant());
     public bool HasBody => Operation.Body != OperationBodies.None;
 
@@ -397,7 +397,9 @@ public sealed class OperationModel
         var cmdlet = $"{op.Verb}-{noun}";
         var pathParams = Naming.PathParams(op.PathTemplate);
         var taken = new HashSet<string>(pathParams, StringComparer.OrdinalIgnoreCase) { "APIVersion" };
-        if (op.Body == OperationBodies.Json) taken.Add("Body");
+        if (op.Body is OperationBodies.Json or OperationBodies.Text) taken.Add("Body");
+        if (op.Body == OperationBodies.Binary) taken.Add("InFile");
+        if (op.AnswersFile) taken.Add("OutFile");
         bool Take(string param, string what)
         {
             if (!Naming.CommonParameters.Contains(param) && taken.Add(param)) return true;

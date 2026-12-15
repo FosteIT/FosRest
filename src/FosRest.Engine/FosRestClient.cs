@@ -190,6 +190,20 @@ public sealed class FosRestClient
             : result;
     }
 
+    /// <summary>
+    /// Sends one request whose answer isn't JSON - an image, a PDF, a file's contents - and returns it as it came. Errors
+    /// are read as for any request. Null for a tolerated 404 (<see cref="EngineConfig.NotFoundBehavior"/>). Not for
+    /// JSON-RPC engines, whose answers are always JSON.
+    /// </summary>
+    /// <exception cref="FosRestApiException">An error status, or no response at all.</exception>
+    public async Task<FosRestDownload?> DownloadAsync(FosRestRequest request, IFosRestHost? host = null, CancellationToken ct = default)
+    {
+        var call = await PrepareAsync(request, host, ct).ConfigureAwait(false);
+        if (call.Rpc is not null) throw new FosRestException($"Engine '{call.Config.Name}' is JSON-RPC: its answers are JSON, not files.");
+        var response = await SendOnceAsync(call, call.Uri, ct, download: true).ConfigureAwait(false);
+        return response.Download;
+    }
+
     /// <summary>The resource in a single response: what's at <see cref="EngineConfig.ResultPath"/>, else the body.</summary>
     private static JsonNode? Result(JsonNode? body, EngineConfig config) =>
         config.ResultPath.Count > 0 && body is JsonObject && JsonPaths.Get(body, config.ResultPath) is { } result ? result : body;
@@ -215,7 +229,7 @@ public sealed class FosRestClient
 
     private sealed record RpcCall(JsonRpcConfig Config, string Method, string Url);
 
-    private sealed record Response(JsonNode? Body, string? NextLinkHeader, bool NotFound, HttpStatusCode Status = HttpStatusCode.OK);
+    private sealed record Response(JsonNode? Body, string? NextLinkHeader, bool NotFound, HttpStatusCode Status = HttpStatusCode.OK, FosRestDownload? Download = null);
 
     private async Task<Call> PrepareAsync(FosRestRequest request, IFosRestHost? host, CancellationToken ct)
     {
@@ -263,7 +277,7 @@ public sealed class FosRestClient
         return new Call(request, config, uri, token, body, contentType, host, http, request.Method);
     }
 
-    private async Task<Response> SendOnceAsync(Call call, string uri, CancellationToken ct)
+    private async Task<Response> SendOnceAsync(Call call, string uri, CancellationToken ct, bool download = false)
     {
         var (request, config) = (call.Request, call.Config);
         var options = _context.Options;
@@ -288,8 +302,16 @@ public sealed class FosRestClient
 
             using (httpResponse)
             {
-                var text = await httpResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
                 var status = httpResponse.StatusCode;
+                if (download && httpResponse.IsSuccessStatusCode)
+                {
+                    var bytes = await httpResponse.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+                    var headers = httpResponse.Content.Headers;
+                    var fileName = headers.ContentDisposition is { } disposition ? (disposition.FileNameStar ?? disposition.FileName)?.Trim('"') : null;
+                    if (fileName is not null) fileName = Path.GetFileName(fileName);
+                    return new Response(null, null, NotFound: false, status, new FosRestDownload(bytes, headers.ContentType?.MediaType, string.IsNullOrEmpty(fileName) ? null : fileName));
+                }
+                var text = await httpResponse.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
 
                 if (httpResponse.IsSuccessStatusCode)
                 {

@@ -51,12 +51,13 @@ Each resource gets the cmdlets its API supports:
 | `New-Fos<Noun>` | Creates one. |
 | `Set-Fos<Noun>` | Changes one: only the parameters you give are sent. |
 | `Remove-Fos<Noun>` | Deletes one. Asks first; writes `$true`, or a warning and `$false`. |
-| Operation cmdlets | Actions, uploads and other writes: `Invoke-FosTOPdeskIncidentArchive`, `Restart-FosMerakiDevice`. |
+| Operation cmdlets | Actions, uploads, downloads and other writes: `Invoke-FosTOPdeskIncidentArchive`, `Restart-FosMerakiDevice`, `Get-FosUniFiProtectCameraSnapshot`. |
 | `Invoke-Fos<Engine>Request` | Any path under the engine's base URL, with its session: `-Get`, `-Post`, `-Put`, `-Patch`, `-Delete`. |
 
 ```powershell
 Get-FosMerakiOrganization
 Get-FosMerakiOrganizationNetwork -OrganizationId 123456
+Get-FosUniFiProtectCameraSnapshot -CameraId $cameraId -OutFile ./snapshot.jpg
 New-FosTOPdeskIncident -BriefDescription 'Printer on fire' -Caller @{ id = $personId }
 Remove-FosTOPdeskIncidentAction -IncidentId $id -ActionId $actionId -Confirm:$false
 Invoke-FosMerakiRequest -Get '/api/v1/organizations/123456/inventory/devices'
@@ -65,7 +66,11 @@ Invoke-FosMerakiRequest -Get '/api/v1/organizations/123456/inventory/devices'
 - **Parameters:** path placeholders are mandatory parameters (`-OrganizationId`). A New or Set has a parameter per
   property of the body. An object-valued property takes a hashtable or an object. Query parameters are the ones the spec
   declares, or OData's `-Select`, `-Expand`, `-Filter`, `-PageSize` and `-OrderBy` where the API is OData.
-- **Uploads** take file paths, relative to the current location.
+- **Uploads** take file paths, relative to the current location: a multipart file field by its name (`-File`), a body
+  that is a file's bytes as `-InFile`. A body that is text as it is (a SQL query) is `-Body`, a string.
+- **Downloads:** an answer that is a file (an image, a PDF) is written to `-OutFile` - a path, or a folder to write it
+  into under the name the API suggests - and the file is output. Without `-OutFile`, the download itself is output:
+  `Content` (the bytes), `ContentType`, `FileName`, and `SaveAsync(path)`.
 - **`-WhatIf` and `-Confirm`** work on every cmdlet that changes something. Remove (and any DELETE) asks first;
   `-Confirm:$false` or `$ConfirmPreference = 'None'` skips that.
 - **`-APIVersion`** calls another version than the one the cmdlet was generated from.

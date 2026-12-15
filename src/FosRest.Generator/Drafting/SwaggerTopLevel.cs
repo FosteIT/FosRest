@@ -56,6 +56,18 @@ public static partial class SwaggerTopLevel
             foreach (var (path, ops) in paths)
                 if (ops.Has("get") && ReturnsJson(document, ops.Prop("get"))) byShape.TryAdd(PathShape.Of(path), path);
         string? ListWithGet(string path) => nested ? byShape.GetValueOrDefault(PathShape.Of(path)) : paths.Prop(path).Has("get") ? path : null;
+        // An item by a key of several parts: the collection is above all of them, FortiManager's
+        // /firewall/address/{address}/dynamic_mapping for .../dynamic_mapping/{dynamic_mapping_name}/{dynamic_mapping_vdom}.
+        string? CompositeList(string path)
+        {
+            while (TrailingParamRegex().Match(path) is { Success: true } key)
+            {
+                path = path[..^key.Value.Length].TrimEnd('/');
+                if (path.Length == 0) return null;
+                if (ListWithGet(path) is { } list) return list;
+            }
+            return null;
+        }
 
         var results = new List<SwaggerCandidate>();
         foreach (var (itemPath, ops) in paths)
@@ -66,8 +78,11 @@ public static partial class SwaggerTopLevel
 
             var idParam = idMatch.Groups[1].Value;
             var listPath = itemPath[..^idMatch.Value.Length].TrimEnd('/');
+            // A key of several placeholders in one segment - Cloudflare's /events/{event_t}.{event_n} - is the segment.
+            if (!itemPath[..^idMatch.Value.Length].EndsWith('/') && listPath.LastIndexOf('/') is var cut and >= 0 && listPath[(cut + 1)..].Contains('{')) listPath = listPath[..cut];
             if (listPath.Length == 0) continue;
             if (ListWithGet(listPath) is { } found) listPath = found;
+            else if (CompositeList(listPath) is { } composite) listPath = composite;
             else
             {
                 // The collection may sit further up: /incidents for /incidents/id/{id}.

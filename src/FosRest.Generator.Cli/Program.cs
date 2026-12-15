@@ -157,6 +157,40 @@ internal static class Program
         return Emit.EngineReferenceMode.FromPackages(version);
     }
 
+    /// <summary>
+    /// How many of the specs' operations have a cmdlet, on the console, and every operation with its cmdlet (or why it has
+    /// none) in <paramref name="file"/>.
+    /// </summary>
+    private static void ReportCoverage(IReadOnlyList<OperationCoverage> coverage, string file, bool verbose)
+    {
+        if (coverage.Count == 0) return;
+        int Count(CoverageStatus s) => coverage.Count(c => c.Status == s);
+        var sent = Count(CoverageStatus.Covered) + Count(CoverageStatus.SameByAnotherKey) + Count(CoverageStatus.OtherSpecFile);
+        var missing = coverage.Where(c => c.Status == CoverageStatus.Missing).ToList();
+        Console.WriteLine($"Operations: {sent} of {coverage.Count} have a cmdlet ({Count(CoverageStatus.SameByAnotherKey) + Count(CoverageStatus.OtherSpecFile)} through a twin)" +
+            $", {Count(CoverageStatus.Excluded)} excluded, {Count(CoverageStatus.VerbNotWanted)} not among the verbs asked for, {missing.Count} missing: {file}");
+        foreach (var m in verbose ? missing : missing.Take(10))
+            Console.Error.WriteLine($"  missing: {m.Method} {m.Path}: {m.Reason}");
+        if (!verbose && missing.Count > 10) Console.Error.WriteLine($"  ... and {missing.Count - 10} more (--verbose, or the file)");
+
+        static string Cell(string? s) => (s ?? "").Replace("|", "\\|");
+        var w = new System.Text.StringBuilder();
+        w.AppendLine("# Operations and their cmdlets").AppendLine();
+        w.AppendLine($"{sent} of {coverage.Count} operations have a cmdlet. Statuses: Covered (a cmdlet sends it), SameByAnotherKey and OtherSpecFile (a cmdlet sends its twin), " +
+            "Excluded (include/exclude), VerbNotWanted (the source's verbs), Missing (no cmdlet).").AppendLine();
+        foreach (var status in Enum.GetValues<CoverageStatus>())
+            w.AppendLine($"- {status}: {Count(status)}");
+        foreach (var spec in coverage.GroupBy(c => c.Spec))
+        {
+            w.AppendLine().AppendLine($"## {Cell(Path.GetFileName(spec.Key.TrimEnd('/', '\\')))}").AppendLine();
+            w.AppendLine("| Method | Path | Status | Cmdlet | Why |").AppendLine("|---|---|---|---|---|");
+            foreach (var c in spec.OrderBy(c => c.Path, StringComparer.Ordinal).ThenBy(c => c.Method, StringComparer.Ordinal))
+                w.AppendLine($"| {c.Method} | `{Cell(c.Path)}` | {c.Status} | {Cell(c.Cmdlet)} | {Cell(c.Reason)} |");
+        }
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, w.ToString());
+    }
+
     internal static async Task<DraftResult> DraftAsync(ProductDefinition product, string productDir, string outDir, CliOptions options, IDraftLog log)
     {
         var watch = Stopwatch.StartNew();
@@ -190,6 +224,7 @@ internal static class Program
             $"{(result.Models.Count > 0 ? $", {result.Models.Values.Sum(m => m.Count)} model(s)" : "")}.");
         foreach (var f in result.DiscoveryFailures.Concat(result.DraftFailures))
             Console.Error.WriteLine($"  failed: {f.Module} {f.Noun} {f.Path}: {f.Error}");
+        ReportCoverage(result.Coverage, Path.Combine(configDir, "coverage.md"), options.Verbose);
         return result;
     }
 }

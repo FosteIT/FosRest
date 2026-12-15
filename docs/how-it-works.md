@@ -22,8 +22,9 @@ FosRest has three parts:
    Swagger/OpenAPI document. An OData `$metadata` and Fortinet's JSON-RPC descriptions are converted to one first (below).
 2. **Candidates.** The source's `kind` finds the resources: a collection path with a GET, and its item path.
    - `SwaggerTopLevel`: collections and items as the spec has them. `itemPathPatterns` covers APIs whose item path isn't
-     `{list}/{id}`. With `nestedResources`, resources below an item count too. With `operationCmdlets`, every other
-     write becomes an operation.
+     `{list}/{id}`; an item keyed by several placeholders (`/{name}/{vdom}`, `/{type}.{number}`) belongs to the list above
+     them. With `nestedResources`, resources below an item count too. With `operationCmdlets`, every other write - and
+     every read of a file, an image or a PDF - becomes an operation.
    - `OpenApiTopLevel`: Microsoft Graph's shape, with one-segment collections.
    - `AzureCatalog`: every Resource Manager spec in azure-rest-api-specs, each service at its newest stable version (or
      newest preview), one module per service.
@@ -31,7 +32,14 @@ FosRest has three parts:
    the operations and the `convention`, its parameters from the path, the query, and the create and update bodies'
    schemas (read-only properties left out). With `models`, the answers' schemas become typed models.
 4. **Collisions.** The same noun from more than one service or spec file gets the source's `collisionNoun`, and a second
-   round checks the new nouns again. Several spec files with one noun keep one, by `duplicateNouns`.
+   round checks the new nouns again. Several spec files with one noun keep one, by `duplicateNouns`. Azure's same
+   resource at several scopes is named by scope, as Azure PowerShell does (`AzureLock` of a resource group,
+   `AzureSubscriptionLock`, `AzureTenantDeployment`), and the same at one scope from several providers by provider
+   (`AzureAuthorizationOperation`). A resource on another path left out for a noun is warned about; `nouns` names it.
+5. **Coverage.** Every operation of every spec is accounted for: the cmdlet that sends it, the one that sends its twin
+   (the same by another key, or by a key the twin takes as a query parameter), the `include`/`exclude` or `verbs` that
+   left it out, or why nothing does. `fosrest draft` prints the count and the first missing operations, and writes
+   them all to `ResourceConfig/coverage.md`.
 
 The result is saved in `out/ResourceConfig/`.
 

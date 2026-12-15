@@ -99,6 +99,8 @@ internal static class ClientEmitter
             OperationBodies.Properties => o.BodyClass,
             OperationBodies.Json => "JsonNode",
             OperationBodies.Multipart => "FosRestMultipartBody",
+            OperationBodies.Text => "string",
+            OperationBodies.Binary => "Stream",
             _ => null,
         };
         var bodyArg = bodyType is null ? "" : op.BodyRequired ? $"{bodyType} body, " : $"{bodyType}? body = null, ";
@@ -114,8 +116,9 @@ internal static class ClientEmitter
             w.Line($"public Task<{typed.Type}?> {o.MethodName}({parameters}) => FosRestModels.ToModelAsync({method}({arguments}), {typed.TypeInfo});").Line();
             doc += " The answer as JSON, whatever its shape.";
         }
+        if (op.AnswersFile) doc += " The answer is a file: its bytes, content type and suggested name; null for a tolerated 404.";
         w.Doc(doc); Remarks();
-        w.Open($"public Task<JsonNode?> {method}({parameters})");
+        w.Open($"public Task<{(op.AnswersFile ? "FosRestDownload" : "JsonNode")}?> {method}({parameters})");
         foreach (var p in o.PathParams.Where(p => p != optional?.Param)) w.Line($"ArgumentException.ThrowIfNullOrEmpty({Naming.CamelIdentifier(p)});");
         if (bodyType is not null && op.BodyRequired) w.Line("ArgumentNullException.ThrowIfNull(body);");
         var path = PathOf(op.PathTemplate, optional);
@@ -129,7 +132,7 @@ internal static class ClientEmitter
         var contentType = op.ContentType is { } ct ? $", contentType: {Naming.Literal(ct)}" : "";
         var carried = (o.QueryClass is null ? "" : ", query: query") + (op.RpcMethod is { } rpc ? $", rpcMethod: {Naming.Literal(rpc)}" : "") + Fixed(c);
         w.Line($"var request = _client.Request({Naming.Literal(c.Engine)}, HttpMethod.{o.HttpMethod}, resource, apiVersion, {body}{contentType}{carried});");
-        w.Line("return _client.Context.Client.SendAsync(request, _client.Host, cancellationToken);");
+        w.Line($"return _client.Context.Client.{(op.AnswersFile ? "DownloadAsync" : "SendAsync")}(request, _client.Host, cancellationToken);");
         w.Close();
         w.Close();
 

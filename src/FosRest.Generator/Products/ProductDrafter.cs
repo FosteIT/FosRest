@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using FosRest.Generator.Azure;
 using FosRest.Generator.Drafting;
 using FosRest.Generator.Model;
@@ -25,7 +26,7 @@ public sealed class Candidate
     /// </summary>
     public string? PathNoun { get; init; }
     public required string Area { get; init; }
-    public string? CollisionNoun { get; init; }
+    public string? CollisionNoun { get; set; }
     public string FinalNoun { get; set; } = "";
 }
 
@@ -46,6 +47,8 @@ public sealed class DraftResult
     /// version), but a different resource: Meraki's <c>/organizations/{id}/networks</c> beside <c>/networks</c>.
     /// </summary>
     public List<SameNounLoss> SameNounLosses { get; } = [];
+    /// <summary>Every operation of every spec read, and what became of it.</summary>
+    public List<OperationCoverage> Coverage { get; } = [];
     public int CandidateCount { get; set; }
     /// <summary>How many of the configs are operation cmdlets (<see cref="ResourceConfig.Operation"/>).</summary>
     public int OperationCount { get; set; }
@@ -90,6 +93,7 @@ public static partial class ProductDrafter
             candidates.AddRange(await DiscoverAsync(product, source, options, result, specs, ct));
         result.CandidateCount = candidates.Count;
 
+        QualifyArmScopes(candidates, product);
         var deduped = Deduplicate(candidates, options.DuplicateNouns, options.KeepDuplicates ? null : result.SameNounLosses);
         WarnSameNounLosses(result.SameNounLosses, options.Log);
         result.Collisions.AddRange(ResolveNouns(deduped));
@@ -115,19 +119,30 @@ public static partial class ProductDrafter
         });
         result.DraftFailures.AddRange(failures.OrderBy(f => f.Order).Select(f => f.Failure));
 
+        var notes = new CoverageNotes();
+        foreach (var c in candidates.Except(deduped))
+        {
+            var (status, cmdlet, reason) = Dropped(c, deduped, product.Prefix);
+            notes.Note(c.Document, "get", c.ListPath, status, cmdlet, reason);
+            if (c.ItemPath is not null) notes.Note(c.Document, "get", c.ItemPath, status, cmdlet, reason);
+        }
+        foreach (var (c, error) in deduped.Where(c => !drafted.ContainsKey(c)).Select(c => (c, failures.First(f => order[c] == f.Order).Failure.Error)))
+            notes.Note(c.Document, "get", c.ListPath, CoverageStatus.Missing, null, "drafting failed: " + error);
+
         var modelSources = new List<ModelSource>();
         foreach (var c in deduped)
         {
             if (!drafted.TryGetValue(c, out var config)) continue;
+            NoteResource(notes, c, config);
             if (!result.Modules.TryGetValue(c.Module, out var list)) result.Modules[c.Module] = list = [];
             list.Add(config);
             if (c.Source.Models && c.Source.Kind == SourceKind.SwaggerTopLevel) modelSources.Add(ResourceModelSource(c, config));
         }
 
-        var withOperations = specs.Where(s => VerbsOf(s.Source, options) is not { } verbs || verbs.Contains("Operations", StringComparer.OrdinalIgnoreCase)).ToList();
+        var withOperations = specs.Where(s => s.Source.OperationCmdlets && (VerbsOf(s.Source, options) is not { } verbs || verbs.Contains("Operations", StringComparer.OrdinalIgnoreCase))).ToList();
         if (withOperations.Count > 0)
         {
-            foreach (var config in DraftOperations(product, withOperations, drafted, options, result, modelSources))
+            foreach (var config in DraftOperations(product, withOperations, drafted, options, result, modelSources, notes))
             {
                 if (!result.Modules.TryGetValue(config.Module, out var list)) result.Modules[config.Module] = list = [];
                 list.Add(config);
@@ -136,6 +151,7 @@ public static partial class ProductDrafter
         }
         if (modelSources.Count > 0) DraftModels(product, modelSources, result);
         WriteODataPaths(deduped, result);
+        result.Coverage.AddRange(Coverage(specs, notes, options));
         return result;
     }
 
@@ -172,6 +188,57 @@ public static partial class ProductDrafter
             .OrderBy(x => x.i)
             .Select(x => x.c)
             .ToList();
+    }
+
+    /// <summary>
+    /// Azure's same resource at several scopes - locks of a resource group and of a subscription, deployments of a
+    /// resource group, subscription, management group and the tenant - one noun each, as Azure PowerShell names them
+    /// (New-AzSubscriptionDeployment): the resource group's plain, the others with their scope after the engine,
+    /// AzureSubscriptionLock, AzureTenantDeployment. And the same at one scope from several providers (each provider's
+    /// /providers/Microsoft.X/operations) with the provider, AzureAuthorizationOperation - but the module's own.
+    /// </summary>
+    internal static void QualifyArmScopes(List<Candidate> candidates, ProductDefinition product)
+    {
+        static (int Rank, string Word) Scope(string path)
+        {
+            if (Regex.IsMatch(path, @"^/subscriptions/\{[^}]+\}/resourcegroups/\{[^}]+\}/", RegexOptions.IgnoreCase)) return (0, "");
+            if (Regex.IsMatch(path, @"^/subscriptions/\{[^}]+\}/", RegexOptions.IgnoreCase)) return (1, "Subscription");
+            if (Regex.IsMatch(path, @"^/providers/Microsoft\.Management/managementGroups/\{[^}]+\}/", RegexOptions.IgnoreCase)) return (2, "ManagementGroup");
+            // Any scope a placeholder stands for (/{scope}/providers/...); else the tenant's (/providers/..., /offers).
+            if (path.StartsWith("/{", StringComparison.Ordinal)) return (4, "Scope");
+            return (3, "Tenant");
+        }
+        // The last provider namespace, its company left out: Authorization of /providers/Microsoft.Authorization/operations,
+        // UpdateAdmin of Microsoft.Update.Admin.
+        static string? Provider(string path) => Regex.Matches(path, @"/providers/([^/{}]+)", RegexOptions.IgnoreCase).LastOrDefault() is { } m
+            ? string.Concat(m.Groups[1].Value.Split('.').Skip(m.Groups[1].Value.Contains('.') ? 1 : 0).Select(Naming.PascalCase)) : null;
+        void Qualify(Candidate c, string word)
+        {
+            if (word.Length == 0) return;
+            var engine = product.EngineOf(c.Source).Name;
+            var tail = c.DefaultNoun.StartsWith(engine, StringComparison.Ordinal) ? c.DefaultNoun[engine.Length..] : c.DefaultNoun;
+            // Before the noun's own part: AzureSubscriptionDeployment, and its collision noun AzureResourcesSubscriptionDeployment.
+            string With(string noun) => noun.EndsWith(tail, StringComparison.Ordinal) ? noun[..^tail.Length] + word + tail : noun + word;
+            c.DefaultNoun = With(c.DefaultNoun);
+            if (c.CollisionNoun is not null) c.CollisionNoun = With(c.CollisionNoun);
+        }
+
+        var arm = candidates.Where(c => c.Source.Convention == CrudConvention.Arm && !c.Source.Nouns.ContainsKey(c.ListPath) && (c.ItemPath is null || !c.Source.Nouns.ContainsKey(c.ItemPath)));
+        foreach (var group in arm.GroupBy(c => (c.Module.ToLowerInvariant(), c.Service.ToLowerInvariant(), c.DefaultNoun.ToLowerInvariant())).Where(g => g.Count() > 1).ToList())
+        {
+            var byScope = group.GroupBy(c => Scope(c.ListPath)).OrderBy(g => g.Key.Rank).ToList();
+            if (byScope.Count > 1)
+                foreach (var scope in byScope.Skip(1))
+                    foreach (var c in scope) Qualify(c, scope.Key.Word);
+            // One scope, several providers: each by its provider, but the module's own (Microsoft.Resources in Resources).
+            foreach (var scope in byScope)
+            {
+                var byProvider = scope.GroupBy(c => Provider(c.ListPath) ?? "", StringComparer.OrdinalIgnoreCase).ToList();
+                if (byProvider.Count < 2) continue;
+                foreach (var provider in byProvider.Where(p => !string.Equals(p.Key, p.First().Service, StringComparison.OrdinalIgnoreCase)))
+                    foreach (var c in provider) Qualify(c, provider.Key);
+            }
+        }
     }
 
     /// <summary>
@@ -409,6 +476,7 @@ public static partial class ProductDrafter
         if (source.Kind == SourceKind.SwaggerTopLevel)
             return FromSwagger(document, path, source, engine, source.Service ?? product.Name, Naming.PascalCase(source.Service ?? product.Name), source.ApiVersion, result, specs);
 
+        specs.Add(new SpecFile(source, document, path, product.Name, product.Name, source.ApiVersion ?? "v1.0"));
         var found = new List<Candidate>();
         foreach (var p in OpenApiTopLevel.Discover(document).Where(p => p.HasItemPath && (!source.RequirePost || p.HasPost) && PathFilter.Keep(source, $"{p.Path}/{{{p.ItemIdParam}}}", p.Path)))
         {
@@ -429,18 +497,40 @@ public static partial class ProductDrafter
     {
         var document = SpecLoader.Load(path);
         if (source.BasePath is { } basePath) document["basePath"] = basePath;
-        return JsonRpcSpec.IsJsonRpc(document) ? JsonRpcSpec.ToRest(document, fold ? source.OptionalPathPrefixes : null) : document;
+        if (JsonRpcSpec.IsJsonRpc(document)) return JsonRpcSpec.ToRest(document, fold ? source.OptionalPathPrefixes : null);
+        MarkFileAnswers(document, source.FileAnswers);
+        return document;
+    }
+
+    /// <summary>The GETs <see cref="SourceDefinition.FileAnswers"/> names answer with bytes, as the spec should have said.</summary>
+    private static void MarkFileAnswers(JsonObject document, IReadOnlyList<string> globs)
+    {
+        if (globs.Count == 0 || document.Obj("paths") is not { } paths) return;
+        foreach (var (path, ops) in paths)
+        {
+            if (ops.Prop("get") is not JsonObject get || !globs.Any(g => PathFilter.Matches(g, path))) continue;
+            get["produces"] = new JsonArray("application/octet-stream");
+            if (get.Obj("responses") is not { } responses) continue;
+            foreach (var (code, response) in responses.ToList())
+                if (code.StartsWith('2') && response is JsonObject r && r.ContainsKey("content"))
+                    r["content"] = new JsonObject { ["application/octet-stream"] = new JsonObject { ["schema"] = new JsonObject { ["type"] = "string", ["format"] = "binary" } } };
+        }
     }
 
     private static List<Candidate> FromSwagger(JsonObject document, string label, SourceDefinition source, string engine, string rawService, string service, string? apiVersion,
         DraftResult result, List<SpecFile> specs)
     {
-        if (source.OperationCmdlets)
-            lock (specs) specs.Add(new SpecFile(source, document, label, rawService, service, apiVersion));
+        lock (specs) specs.Add(new SpecFile(source, document, label, rawService, service, apiVersion));
         var found = new List<Candidate>();
-        foreach (var c in SwaggerTopLevel.Discover(document, source.ScopeTokens, source.ItemPathPatterns, source.NestedResources))
+        foreach (var discovered in SwaggerTopLevel.Discover(document, source.ScopeTokens, source.ItemPathPatterns, source.NestedResources))
         {
-            if (!PathFilter.Keep(source, c.ItemPath, c.ListPath)) continue;
+            var c = discovered;
+            if (!PathFilter.Keep(source, c.ItemPath, c.ListPath))
+            {
+                // Only the item left out: the list is still one, without it.
+                if (c.ItemPath is null || !PathFilter.Keep(source, null, c.ListPath)) continue;
+                c = new SwaggerCandidate(null, c.ListPath, null, false, false, false, c.HasListPost);
+            }
             try
             {
                 var tag = new[] { source.Module, source.Noun, source.CollisionNoun, source.Area }.Any(t => t?.Contains("{Tag}", StringComparison.Ordinal) == true) ? Tag(document, c) : null;

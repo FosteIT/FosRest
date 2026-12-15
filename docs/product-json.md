@@ -151,6 +151,7 @@ A source is a spec, or a folder of them, and how its resources are named and gro
 |---|---|---|
 | `include` | `[]` (all) | Only resources whose list or item path matches one of these globs: `*` is one segment, `**` any number. |
 | `exclude` | `[]` | Leave out resources whose path matches. |
+| `fileAnswers` | `[]` | Paths (globs) whose GET answers with a file, whatever the spec says: TOPdesk's `["/**/download"]`, documented as `*/*`. Each becomes a cmdlet with `-OutFile`. |
 | `verbs` | all the spec supports | Only these: `Get`, `New`, `Set`, `Remove`, `Operations`. `["Get"]` makes a read-only module. |
 | `nestedResources` | `false` | Also resources under an item (`/incidents/id/{id}/actions`: `Get-FosTOPdeskIncidentAction -IncidentId`), and every other GET with placeholders. Put `{Parent}` in `noun` with it, or same-named resources collide. |
 | `operationCmdlets` | `false` | A cmdlet for every write New, Set and Remove don't cover: actions (`/archive`: `Invoke-…Archive`), uploads, links, a PATCH beside a PUT (`Update-…`). |

@@ -193,13 +193,15 @@ try {
     # What to call, with the request each must send.
     $cases = foreach ($c in $configs) {
         if ($c.operation) {
-            if ($Verb -eq 'Get') { continue }
             $o = $c.operation
+            # A GET (of a file) reads; everything else writes.
+            $writes = $o.method -ne 'GET'
+            if (($Verb -eq 'Get' -and $writes) -or ($Verb -eq 'Write' -and -not $writes)) { continue }
             # A property sharing a query parameter's name is left out of the cmdlet (the query parameter keeps it).
             $query = @($o.queryParameters | ForEach-Object param)
             [pscustomobject]@{ Cmdlet = "$($o.verb)-Fos$($c.noun)"; Engine = $c.engine; Method = $o.method; Template = $o.pathTemplate; Body = $o.body
-                Properties = @($c.properties | Where-Object param -notin $query); Fields = @($o.formFields); Required = @(); Write = $true
-                RpcMethod = $o.rpcMethod; Optional = $null; Fixed = $c.fixedParameters; ApiVersion = $c.apiVersion }
+                Properties = @($c.properties | Where-Object param -notin $query); Fields = @($o.formFields); Required = @(); Write = $writes
+                RpcMethod = $o.rpcMethod; Optional = $null; Fixed = $c.fixedParameters; ApiVersion = $c.apiVersion; File = $o.answer -eq 'File'; ContentType = $o.contentType }
             continue
         }
         foreach ($v in $c.verbs) {
@@ -261,6 +263,8 @@ try {
                 }
             }
             'Json' { $arguments['Body'] = @{ fosrestTest = 'value' }; $sent += 'fosrestTest' }
+            'Text' { $arguments['Body'] = 'fosrest text body' }
+            'Binary' { $arguments['InFile'] = $upload }
             'Multipart' {
                 foreach ($f in $case.Fields | Where-Object file) { $arguments[$f.param] = if ($f.multiple) { , @($upload) } else { $upload } }
                 $value = $case.Fields | Where-Object { -not $_.file } | Select-Object -First 1
@@ -331,6 +335,14 @@ try {
             if ($request.Headers[$auth.Header] -notlike $auth.Value) { $problems.Add("no credential in $($auth.Header)") }
             switch ($case.Body) {
                 'None' { if ($request.Body) { $problems.Add('a body where there should be none') } }
+                'Text' {
+                    if ($request.Body -ne 'fosrest text body') { $problems.Add("body '$($request.Body)', not the text given") }
+                    if ($request.ContentType -notlike "$($case.ContentType)*") { $problems.Add("content type $($request.ContentType), not $($case.ContentType)") }
+                }
+                'Binary' {
+                    if ($request.Body -ne 'fosrest upload test') { $problems.Add("body '$($request.Body)', not the file's bytes") }
+                    if ($request.ContentType -notlike "$($case.ContentType)*") { $problems.Add("content type $($request.ContentType), not $($case.ContentType)") }
+                }
                 'Multipart' {
                     if ($request.ContentType -notlike 'multipart/form-data; boundary=*') { $problems.Add("content type $($request.ContentType)") }
                     foreach ($f in $case.Fields | Where-Object file) {
@@ -349,6 +361,8 @@ try {
             }
         }
         if ($output -is [bool] -and -not $output) { $problems.Add('wrote $false') }
+        # A file answer is output as a download (the fake API's JSON, as bytes).
+        if ($case.File -and ($output -isnot [FosRest.Engine.FosRestDownload] -or $output.Length -eq 0)) { $problems.Add("wrote $(if ($null -eq $output) { 'nothing' } else { $output.GetType().Name }), not a download") }
 
         $status = if ($problems.Count) { 'Failed' } else { 'Passed' }
         $line = "{0,-6} {1,-70} {2} {3}" -f $(if ($problems.Count) { 'FAIL' } else { 'ok' }), $case.Cmdlet, $case.Method, $expected

@@ -324,4 +324,30 @@ public class NounResolutionTests
         var loss = Assert.Single(losses);
         Assert.Equal(("/networks/{networkId}/appliance/ports", "/devices/{serial}/switch/ports", "MerakiPort"), (loss.Path, loss.KeptPath, loss.Noun));
     }
+
+    [Fact]
+    public void Azure_scopes_and_providers_of_one_noun_are_named_apart()
+    {
+        // As Azure PowerShell names them: the resource group's plain, the other scopes', the other providers' with theirs.
+        var product = new ProductDefinition { Name = "Azure", Engine = new EngineReference("Azure", null), Sources = [] };
+        Candidate R(string noun, string path) => C("Resources", noun, module: "Fos.Azure.Resources", listPath: path);
+        var deployments = new[]
+        {
+            "/providers/Microsoft.Resources/deployments",
+            "/subscriptions/{subscriptionId}/providers/Microsoft.Resources/deployments",
+            "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/providers/Microsoft.Resources/deployments",
+            "/providers/Microsoft.Management/managementGroups/{groupId}/providers/Microsoft.Resources/deployments",
+        }.Select(p => R("AzureDeployment", p)).ToList();
+        var operations = new[] { "Microsoft.Authorization", "Microsoft.Resources" }.Select(ns => R("AzureOperation", $"/providers/{ns}/operations")).ToList();
+        var providers = new[] { "/providers", "/subscriptions/{subscriptionId}/providers" }.Select(p => R("AzureProvider", p)).ToList();
+        var lone = R("AzureTag", "/subscriptions/{subscriptionId}/providers/Microsoft.Resources/tags");
+
+        ProductDrafter.QualifyArmScopes([.. deployments, .. operations, .. providers, lone], product);
+
+        Assert.Equal(["AzureTenantDeployment", "AzureSubscriptionDeployment", "AzureDeployment", "AzureManagementGroupDeployment"], deployments.Select(c => c.DefaultNoun));
+        Assert.Equal("AzureResourcesSubscriptionDeployment", deployments[1].CollisionNoun);
+        Assert.Equal(["AzureAuthorizationOperation", "AzureOperation"], operations.Select(c => c.DefaultNoun));
+        Assert.Equal(["AzureTenantProvider", "AzureProvider"], providers.Select(c => c.DefaultNoun));
+        Assert.Equal("AzureTag", lone.DefaultNoun);
+    }
 }
