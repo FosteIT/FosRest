@@ -183,7 +183,7 @@ A source is a spec, or a folder of them, and how its resources are named and gro
 | `module` | `Fos.{Engine}` | The module a resource goes in. |
 | `noun` | `{Engine}{Singular}` | The cmdlet noun. |
 | `collisionNoun` | | The noun when the default one is made by more than one service or spec: `TOPdesk{Service}{Parent}{Singular}`. |
-| `nouns` | `{}` | Nouns by list (or item) path as the spec writes it: `{ "/incidents/statuses": "TOPdeskIncidentStatus" }`. |
+| `nouns` | `{}` | Nouns by list (or item) path as the spec writes it: `{ "/incidents/statuses": "TOPdeskIncidentStatus" }`. Use the item path when the list path is another resource's item too (Azure's `.../dnsZones/{zoneName}/{recordType}`). |
 | `nounFromOperationId` | `false` | Name resources and writes after their operationIds: Meraki's `rebootDevice` is `Restart-FosMerakiDevice`. |
 | `area` | `API/{Singular}` | The folder the generated code goes in. |
 | `singular` | `English` | `English`: `branches` is `Branch`, `statuses` `Status`. `None`: names as the path has them. `Naive`: the old PowerShell generator's rule. |

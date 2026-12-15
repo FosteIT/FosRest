@@ -177,6 +177,11 @@ public static partial class ProductDrafter
                         .ThenByDescending(x => x.c.ApiVersion ?? "", StringComparer.Ordinal)
                         .ThenBy(x => x.i)
                         .First();
+                // A list alone kept over the same list with its items from another spec file (Azure Storage's
+                // .../blobServices beside .../blobServices/{name}): the one with the items, so they can be read.
+                if (kept.c.ItemPath is null && g.FirstOrDefault(x => x.c.ItemPath is not null
+                        && string.Equals(PathShape.Of(x.c.ListPath), PathShape.Of(kept.c.ListPath), StringComparison.OrdinalIgnoreCase)) is { c: not null } withItems)
+                    kept = withItems;
                 if (losses is not null)
                 {
                     var keptShape = PathShape.Of(kept.c.ListPath);
@@ -197,17 +202,32 @@ public static partial class ProductDrafter
     /// AzureSubscriptionLock, AzureTenantDeployment. And the same at one scope from several providers (each provider's
     /// /providers/Microsoft.X/operations) with the provider, AzureAuthorizationOperation - but the module's own.
     /// </summary>
+    /// <summary>
+    /// The scope of an Azure path, the lowest rank named plain: a resource group's (0), a subscription's, a management
+    /// group's, the tenant's, any scope a placeholder stands for, any resource of any provider (the locks and policy
+    /// assignments of .../providers/{resourceProviderNamespace}/{parentResourcePath}/{resourceType}/{resourceName}), and
+    /// any child of one.
+    /// </summary>
+    internal static (int Rank, string Word) ArmScope(string path)
+    {
+        // A child of any resource (Maintenance's .../{resourceParentType}/{resourceParentName}/{resourceType}/{resourceName}).
+        if (Regex.IsMatch(path, @"/providers/\{[^}]+\}(/\{[^}]+\}){4}/", RegexOptions.IgnoreCase)) return (6, "ChildResource");
+        if (Regex.IsMatch(path, @"/providers/\{[^}]+\}/\{", RegexOptions.IgnoreCase)) return (5, "Resource");
+        if (Regex.IsMatch(path, @"^/subscriptions/\{[^}]+\}/resourcegroups/\{[^}]+\}/", RegexOptions.IgnoreCase)) return (0, "");
+        if (Regex.IsMatch(path, @"^/subscriptions/\{[^}]+\}/", RegexOptions.IgnoreCase)) return (1, "Subscription");
+        if (Regex.IsMatch(path, @"^/providers/Microsoft\.Management/managementGroups/\{[^}]+\}/", RegexOptions.IgnoreCase)) return (2, "ManagementGroup");
+        // Any scope a placeholder stands for (/{scope}/providers/...); else the tenant's (/providers/..., /offers).
+        if (path.StartsWith("/{", StringComparison.Ordinal)) return (4, "Scope");
+        return (3, "Tenant");
+    }
+
+    /// <summary>A noun with an Azure scope word after the engine: AzureDeploymentWhatIf → AzureSubscriptionDeploymentWhatIf.</summary>
+    internal static string WithArmScope(string noun, string engine, string word) =>
+        word.Length == 0 || !noun.StartsWith(engine, StringComparison.Ordinal) || noun[engine.Length..].StartsWith(word, StringComparison.Ordinal)
+            ? noun : engine + word + noun[engine.Length..];
+
     internal static void QualifyArmScopes(List<Candidate> candidates, ProductDefinition product)
     {
-        static (int Rank, string Word) Scope(string path)
-        {
-            if (Regex.IsMatch(path, @"^/subscriptions/\{[^}]+\}/resourcegroups/\{[^}]+\}/", RegexOptions.IgnoreCase)) return (0, "");
-            if (Regex.IsMatch(path, @"^/subscriptions/\{[^}]+\}/", RegexOptions.IgnoreCase)) return (1, "Subscription");
-            if (Regex.IsMatch(path, @"^/providers/Microsoft\.Management/managementGroups/\{[^}]+\}/", RegexOptions.IgnoreCase)) return (2, "ManagementGroup");
-            // Any scope a placeholder stands for (/{scope}/providers/...); else the tenant's (/providers/..., /offers).
-            if (path.StartsWith("/{", StringComparison.Ordinal)) return (4, "Scope");
-            return (3, "Tenant");
-        }
         // The last provider namespace, its company left out: Authorization of /providers/Microsoft.Authorization/operations,
         // UpdateAdmin of Microsoft.Update.Admin.
         static string? Provider(string path) => Regex.Matches(path, @"/providers/([^/{}]+)", RegexOptions.IgnoreCase).LastOrDefault() is { } m
@@ -226,7 +246,7 @@ public static partial class ProductDrafter
         var arm = candidates.Where(c => c.Source.Convention == CrudConvention.Arm && !c.Source.Nouns.ContainsKey(c.ListPath) && (c.ItemPath is null || !c.Source.Nouns.ContainsKey(c.ItemPath)));
         foreach (var group in arm.GroupBy(c => (c.Module.ToLowerInvariant(), c.Service.ToLowerInvariant(), c.DefaultNoun.ToLowerInvariant())).Where(g => g.Count() > 1).ToList())
         {
-            var byScope = group.GroupBy(c => Scope(c.ListPath)).OrderBy(g => g.Key.Rank).ToList();
+            var byScope = group.GroupBy(c => ArmScope(c.ListPath)).OrderBy(g => g.Key.Rank).ToList();
             if (byScope.Count > 1)
                 foreach (var scope in byScope.Skip(1))
                     foreach (var c in scope) Qualify(c, scope.Key.Word);
@@ -549,14 +569,20 @@ public static partial class ProductDrafter
         string? itemPath, string listPath, string? idParam, string? apiVersion)
     {
         var nested = source.NestedResources;
-        var named = NamedPath(listPath, [.. source.LocationPrefixes, .. source.OptionalPathPrefixes.SelectMany(p => new[] { p.Prefix, p.Without })]);
+        // A path that is only an id (Azure's /{resourceId}): named by its operationIds' group, ...ById.
+        var byId = IdOnlyGroup(document, listPath);
+        var named = byId is not null ? "/" + byId
+            : source.Convention == CrudConvention.Arm ? ArmNamedPath(listPath)
+            : NamedPath(listPath, [.. source.LocationPrefixes, .. source.OptionalPathPrefixes.SelectMany(p => new[] { p.Prefix, p.Without })]);
+        var byIdSuffix = byId is null ? "" : "ById";
         // Nested paths are named by their literal segments: /incidents/id/{id}/actions is Incident + Action.
         var names = nested ? PathShape.NameSegments(named) : null;
         var resource = names is { Count: > 0 } ? names[^1] : named.TrimEnd('/').Split('/')[^1];
         // A spec may name the singular itself (an OData entity set's entity type: countriesRegions is countryRegion).
         var singular = Naming.PascalCase(document.Obj("paths").Obj(listPath).Obj("get").Str(ODataSpec.SingularExtension) is { Length: > 0 } named0 && (names is null || names.Count > 0)
             ? named0 : Singular(resource, source));
-        string Expand(string template) => template
+        string Expand(string template) => ExpandOnce(template) + byIdSuffix;
+        string ExpandOnce(string template) => template
             .Replace("{Engine}", engine).Replace("{Service}", service).Replace("{Tag}", tag ?? "Misc")
             .Replace("{Parent}", names is null ? ParentToken(named, singular, source) : Parents([.. PathShape.ParentNames(named), resource], singular, source))
             .Replace("{Path}", names is null ? "" : Parents(names, singular, source))
@@ -569,7 +595,7 @@ public static partial class ProductDrafter
         return new Candidate
         {
             Service = rawService,
-            Module = Expand(source.Module),
+            Module = ExpandOnce(source.Module),
             Document = document,
             SpecLabel = label,
             Source = source,
@@ -580,8 +606,21 @@ public static partial class ProductDrafter
             DefaultNoun = noun,
             PathNoun = pathNoun,
             CollisionNoun = source.CollisionNoun is null ? null : Expand(source.CollisionNoun),
-            Area = Expand(source.Area),
+            Area = ExpandOnce(source.Area),
         };
+    }
+
+    /// <summary>
+    /// The group of the operationIds (<c>Group_Action</c>) of a path that is only an id - <c>/{resourceId}</c>, its
+    /// operations Resources_GetById, Resources_DeleteById - or null.
+    /// </summary>
+    internal static string? IdOnlyGroup(JsonObject document, string path)
+    {
+        if (!Regex.IsMatch(path, @"^/\{[^}/]+\}$")) return null;
+        foreach (var (_, op) in document.Obj("paths").Obj(path) ?? [])
+            if (op is JsonObject o && o.Str("operationId") is { } id && Regex.Match(id, "^([A-Za-z]+)_") is { Success: true } m)
+                return m.Groups[1].Value;
+        return null;
     }
 
     /// <summary>
@@ -606,6 +645,30 @@ public static partial class ProductDrafter
             return "/" + string.Join('/', segments.Where((_, i) => i >= start.Length || start[i] == "*"));
         }
         return path;
+    }
+
+    /// <summary>
+    /// The part of an Azure Resource Manager path that names its resource: after the last provider namespace
+    /// (<c>/subscriptions/{s}/resourceGroups/{g}/providers/Microsoft.Compute/virtualMachines/{vm}/extensions</c> is
+    /// <c>/virtualMachines/{vm}/extensions</c>), else after the subscription and resource group, which say where it is.
+    /// An extension resource keeps the resource it extends: <c>.../Microsoft.Sql/servers/{s}/providers/Microsoft.DataMigration/databaseMigrations</c>
+    /// is <c>/servers/{s}/databaseMigrations</c>, apart from the same of a managed instance - but not a scope
+    /// (subscription, resource group, management group) nor any resource (<c>/{resourceType}/{resourceName}</c>).
+    /// </summary>
+    internal static string ArmNamedPath(string path)
+    {
+        var provider = Regex.Matches(path, @"/providers/[^/{}]+(?=/)", RegexOptions.IgnoreCase).LastOrDefault();
+        if (provider is not null)
+        {
+            var named = path[(provider.Index + provider.Length)..];
+            var extended = path[..provider.Index].Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (extended.Length >= 2 && PathShape.IsPlaceholder(extended[^1]) && !PathShape.IsPlaceholder(extended[^2])
+                && !Regex.IsMatch(extended[^2], "^(providers|subscriptions|resourceGroups|managementGroups)$", RegexOptions.IgnoreCase))
+                named = $"/{extended[^2]}/{extended[^1]}{named}";
+            return named;
+        }
+        var scope = Regex.Match(path, @"^/subscriptions/\{[^}]+\}(/resourcegroups/\{[^}]+\})?(?=/)", RegexOptions.IgnoreCase);
+        return scope.Success ? path[scope.Length..] : path;
     }
 
     /// <summary>

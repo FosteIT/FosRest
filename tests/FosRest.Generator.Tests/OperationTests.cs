@@ -267,4 +267,119 @@ public class OperationTests
         Assert.Equal("Invoke-FosTOPdeskStackRemove", Of("POST", "/stacks/{id}/remove").Cmdlet);
         Assert.Equal("Invoke-FosTOPdeskVerify", Of("POST", "/v1/verify").Cmdlet);
     }
+
+    private const string ArmSpec = """
+        openapi: 3.0.0
+        paths:
+          /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.X/widgets:
+            get: {}
+          /subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/providers/Microsoft.X/widgets/{widgetName}:
+            get: {}
+            put: {}
+            delete: {}
+          /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Sql/servers/{serverName}/providers/Microsoft.X/migrations:
+            get: {}
+          /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Sql/servers/{serverName}/providers/Microsoft.X/migrations/{migrationName}:
+            get: {}
+          /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Sql/managedInstances/{managedInstanceName}/providers/Microsoft.X/migrations:
+            get: {}
+          /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Sql/managedInstances/{managedInstanceName}/providers/Microsoft.X/migrations/{migrationName}:
+            get: {}
+          /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Authorization/locks:
+            get: {}
+          /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.Authorization/locks/{lockName}:
+            get: {}
+          /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/{resourceProviderNamespace}/{parentResourcePath}/{resourceType}/{resourceName}/providers/Microsoft.Authorization/locks:
+            get: {}
+          /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/{resourceProviderNamespace}/{parentResourcePath}/{resourceType}/{resourceName}/providers/Microsoft.Authorization/locks/{lockName}:
+            get: {}
+          /subscriptions/{subscriptionId}/providers/Microsoft.X/deployments/{deploymentName}/whatIf:
+            post: {}
+          /subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers/Microsoft.X/deployments/{deploymentName}/whatIf:
+            post: {}
+          /{resourceId}:
+            get: { operationId: Resources_GetById }
+            put: { operationId: Resources_CreateOrUpdateById }
+            patch: { operationId: Resources_UpdateById }
+            delete: { operationId: Resources_DeleteById }
+        """;
+
+    private static async Task<DraftResult> DraftArm(string spec)
+    {
+        var dir = Directory.CreateTempSubdirectory("fosrest-test-").FullName;
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(dir, "specs"));
+            await File.WriteAllTextAsync(Path.Combine(dir, "specs", "resources.yaml"), spec);
+            var product = new ProductDefinition
+            {
+                Name = "Azure",
+                Engine = new EngineReference("Azure", new EngineConfig { Name = "Azure", BaseUrl = "https://management.azure.com" }),
+                Sources =
+                [
+                    new SourceDefinition
+                    {
+                        Kind = SourceKind.SwaggerTopLevel, Spec = "specs/*", Convention = CrudConvention.Arm, NestedResources = true, OperationCmdlets = true,
+                        Module = "Fos.Azure.Resources", Noun = "Azure{Parent}{Singular}", CollisionNoun = "Azure{Service}{Parent}{Singular}",
+                    },
+                ],
+            };
+            return await ProductDrafter.DraftAsync(product, new DraftOptions { ProductDirectory = dir, Log = new CollectingDraftLog() });
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
+    public async Task Azure_resources_and_operations_are_named_by_scope_extended_resource_and_operation_group()
+    {
+        var result = await DraftArm(ArmSpec);
+        string Of(string method, string path) => result.Coverage.Single(c => c.Method == method && c.Path == path).Cmdlet ?? "(none)";
+        const string Rg = "/subscriptions/{subscriptionId}/resourceGroups/{resourceGroupName}/providers";
+
+        // A list and its items in another letter case are one resource.
+        Assert.Equal("Get-FosAzureWidget", Of("GET", "/subscriptions/{subscriptionId}/resourcegroups/{resourceGroupName}/providers/Microsoft.X/widgets/{widgetName}"));
+        // An extension resource is named with the resource it extends.
+        Assert.Equal("Get-FosAzureServerMigration", Of("GET", Rg + "/Microsoft.Sql/servers/{serverName}/providers/Microsoft.X/migrations"));
+        Assert.Equal("Get-FosAzureManagedInstanceMigration", Of("GET", Rg + "/Microsoft.Sql/managedInstances/{managedInstanceName}/providers/Microsoft.X/migrations"));
+        // Any resource's locks beside the resource group's.
+        Assert.Equal("Get-FosAzureLock", Of("GET", Rg + "/Microsoft.Authorization/locks"));
+        Assert.Equal("Get-FosAzureResourceLock", Of("GET", Rg + "/{resourceProviderNamespace}/{parentResourcePath}/{resourceType}/{resourceName}/providers/Microsoft.Authorization/locks"));
+        // The same operation at two scopes: the resource group's plain.
+        Assert.Equal("New-FosAzureDeploymentWhatIf", Of("POST", Rg + "/Microsoft.X/deployments/{deploymentName}/whatIf"));
+        Assert.Equal("New-FosAzureSubscriptionDeploymentWhatIf", Of("POST", "/subscriptions/{subscriptionId}/providers/Microsoft.X/deployments/{deploymentName}/whatIf"));
+        // A path that is only an id: its operationIds' group, ById, and their verbs.
+        Assert.Equal(["Get-FosAzureResourceById", "New-FosAzureResourceById", "Set-FosAzureResourceById", "Remove-FosAzureResourceById"],
+            new[] { "GET", "PUT", "PATCH", "DELETE" }.Select(m => Of(m, "/{resourceId}")));
+        Assert.DoesNotContain(result.Coverage, c => c.Status == CoverageStatus.Missing);
+    }
+
+    private const string GraphSpec = """
+        openapi: 3.0.0
+        paths:
+          /users/{user-id}/calendar/events:
+            get: {}
+          /users/{user-id}/calendar/events/{event-id}:
+            get: {}
+          /users/{user-id}/calendars/{calendar-id}/events:
+            get: {}
+          /users/{user-id}/calendars/{calendar-id}/events/{event-id}:
+            get: {}
+          /users/{user-id}/calendar/events/{event-id}/microsoft.graph.permanentDelete:
+            post: {}
+          /users/{user-id}/calendar/microsoft.graph.getSchedule:
+            post: {}
+        """;
+
+    [Fact]
+    public async Task OData_actions_are_named_without_their_namespace_and_a_singleton_is_not_its_collection()
+    {
+        var (result, _) = await Draft(verbs: null, spec: GraphSpec);
+        OperationCoverage Of(string method, string path) => result.Coverage.Single(c => c.Method == method && c.Path == path);
+
+        Assert.Equal("Invoke-FosTOPdeskUserCalendarEventPermanentDelete", Of("POST", "/users/{user-id}/calendar/events/{event-id}/microsoft.graph.permanentDelete").Cmdlet);
+        Assert.Equal("Invoke-FosTOPdeskUserCalendarGetSchedule", Of("POST", "/users/{user-id}/calendar/microsoft.graph.getSchedule").Cmdlet);
+        // A calendar's events by its id aren't the default calendar's: two resources, not one by another key.
+        Assert.Equal(("Get-FosTOPdeskUserCalendarEvent", "Get-FosTOPdeskCalendarEvent"),
+            (Of("GET", "/users/{user-id}/calendar/events").Cmdlet, Of("GET", "/users/{user-id}/calendars/{calendar-id}/events").Cmdlet));
+    }
 }

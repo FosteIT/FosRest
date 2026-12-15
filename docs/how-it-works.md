@@ -24,18 +24,26 @@ FosRest has three parts:
    - `SwaggerTopLevel`: collections and items as the spec has them. `itemPathPatterns` covers APIs whose item path isn't
      `{list}/{id}`; an item keyed by several placeholders (`/{name}/{vdom}`, `/{type}.{number}`) belongs to the list above
      them. With `nestedResources`, resources below an item count too. With `operationCmdlets`, every other write - and
-     every read of a file, an image or a PDF - becomes an operation.
+     every read of a file, an image or a PDF - becomes an operation. A list and its items in another letter case
+     (Azure's `resourceGroups` and `resourcegroups`) are one resource. An OData action or function is named without
+     its namespace or arguments (Graph's `microsoft.graph.permanentDelete` is `...PermanentDelete`).
    - `OpenApiTopLevel`: Microsoft Graph's shape, with one-segment collections.
    - `AzureCatalog`: every Resource Manager spec in azure-rest-api-specs, each service at its newest stable version (or
-     newest preview), one module per service.
+     newest preview), one module per service. A Resource Manager path is named after its last provider
+     (`.../Microsoft.Compute/virtualMachines/{vm}/extensions`: `AzureVirtualMachineExtension`); an extension resource
+     keeps the resource it extends (`.../Microsoft.Sql/servers/{s}/providers/Microsoft.DataMigration/databaseMigrations`:
+     `AzureServerDatabaseMigration`). A path that is only an id (`/{resourceId}`) is named by its operationIds' group:
+     `Get-FosAzureResourceById`.
 3. **Configs.** Each candidate is drafted into a resource config: its noun from the source's templates, its verbs from
    the operations and the `convention`, its parameters from the path, the query, and the create and update bodies'
    schemas (read-only properties left out). With `models`, the answers' schemas become typed models.
 4. **Collisions.** The same noun from more than one service or spec file gets the source's `collisionNoun`, and a second
    round checks the new nouns again. Several spec files with one noun keep one, by `duplicateNouns`. Azure's same
    resource at several scopes is named by scope, as Azure PowerShell does (`AzureLock` of a resource group,
-   `AzureSubscriptionLock`, `AzureTenantDeployment`), and the same at one scope from several providers by provider
-   (`AzureAuthorizationOperation`). A resource on another path left out for a noun is warned about; `nouns` names it.
+   `AzureSubscriptionLock`, `AzureTenantDeployment`, `AzureResourceLock` of any resource), and the same at one scope
+   from several providers by provider (`AzureAuthorizationOperation`). Operations too: the resource group's
+   `New-FosAzureDeploymentWhatIf` beside `New-FosAzureSubscriptionDeploymentWhatIf`. Of one list from two spec files,
+   the one with its items is kept. A resource on another path left out for a noun is warned about; `nouns` names it.
 5. **Coverage.** Every operation of every spec is accounted for: the cmdlet that sends it, the one that sends its twin
    (the same by another key, or by a key the twin takes as a query parameter), the `include`/`exclude` or `verbs` that
    left it out, or why nothing does. `fosrest draft` prints the count and the first missing operations, and writes

@@ -350,4 +350,27 @@ public class NounResolutionTests
         Assert.Equal(["AzureTenantProvider", "AzureProvider"], providers.Select(c => c.DefaultNoun));
         Assert.Equal("AzureTag", lone.DefaultNoun);
     }
+
+    [Theory]
+    [InlineData("/subscriptions/{s}/resourceGroups/{g}/providers/Microsoft.Authorization/locks", "")]
+    [InlineData("/subscriptions/{s}/providers/Microsoft.Authorization/locks", "Subscription")]
+    [InlineData("/providers/Microsoft.Management/managementGroups/{m}/providers/Microsoft.Resources/deployments", "ManagementGroup")]
+    [InlineData("/providers/Microsoft.Resources/deployments", "Tenant")]
+    [InlineData("/{scope}/providers/Microsoft.Authorization/locks", "Scope")]
+    [InlineData("/subscriptions/{s}/resourceGroups/{g}/providers/{ns}/{parentResourcePath}/{resourceType}/{resourceName}/providers/Microsoft.Authorization/locks", "Resource")]
+    [InlineData("/subscriptions/{s}/resourcegroups/{g}/providers/{ns}/{parentType}/{parentName}/{resourceType}/{resourceName}/providers/Microsoft.Maintenance/updates", "ChildResource")]
+    // A provider namespace a placeholder stands for, with a resource after it: the scope before it.
+    [InlineData("/subscriptions/{s}/providers/{authorizationNamespace}/policyAssignments/{p}/providers/Microsoft.PolicyInsights/policyStates", "Subscription")]
+    public void Azure_scopes_are_told_by_their_path(string path, string word) => Assert.Equal(word, ProductDrafter.ArmScope(path).Word);
+
+    [Theory]
+    [InlineData("/subscriptions/{s}/resourceGroups/{g}/providers/Microsoft.Compute/virtualMachines/{vm}/extensions", "/virtualMachines/{vm}/extensions")]
+    [InlineData("/subscriptions/{s}/resourceGroups/{g}/providers/Microsoft.Sql/servers/{sv}/providers/Microsoft.DataMigration/databaseMigrations", "/servers/{sv}/databaseMigrations")]
+    [InlineData("/subscriptions/{s}/providers/Microsoft.Billing/billingPeriods/{b}/providers/Microsoft.Consumption/balances", "/billingPeriods/{b}/balances")]
+    // Scopes and any resource say where, not what.
+    [InlineData("/providers/Microsoft.Management/managementGroups/{m}/providers/Microsoft.Consumption/balances", "/balances")]
+    [InlineData("/subscriptions/{s}/resourceGroups/{g}/providers/{ns}/{parentResourcePath}/{resourceType}/{resourceName}/providers/Microsoft.Authorization/locks", "/locks")]
+    [InlineData("/subscriptions/{s}/resourceGroups/{g}/resources", "/resources")]
+    public void Azure_resources_are_named_after_the_last_provider_and_the_resource_they_extend(string path, string named) =>
+        Assert.Equal(named, ProductDrafter.ArmNamedPath(path));
 }

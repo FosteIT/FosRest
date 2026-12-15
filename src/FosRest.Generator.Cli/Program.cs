@@ -180,7 +180,7 @@ internal static class Program
             "Excluded (include/exclude), VerbNotWanted (the source's verbs), Missing (no cmdlet).").AppendLine();
         foreach (var status in Enum.GetValues<CoverageStatus>())
             w.AppendLine($"- {status}: {Count(status)}");
-        foreach (var spec in coverage.GroupBy(c => c.Spec))
+        foreach (var spec in coverage.GroupBy(c => c.Spec).OrderBy(g => g.Key, StringComparer.Ordinal))
         {
             w.AppendLine().AppendLine($"## {Cell(Path.GetFileName(spec.Key.TrimEnd('/', '\\')))}").AppendLine();
             w.AppendLine("| Method | Path | Status | Cmdlet | Why |").AppendLine("|---|---|---|---|---|");

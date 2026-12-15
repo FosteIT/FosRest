@@ -24,7 +24,19 @@ internal static partial class PathShape
     public static List<string> NameSegments(string path)
     {
         var segments = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
-        return segments.Where((_, i) => IsName(segments, i)).ToList();
+        return segments.Where((_, i) => IsName(segments, i)).Select(Word).ToList();
+    }
+
+    /// <summary>
+    /// The word a segment names things by: an OData action or function without its namespace and arguments - Graph's
+    /// <c>microsoft.graph.permanentDelete</c> is permanentDelete, <c>microsoft.graph.getByIds(ids='{ids}')</c> getByIds.
+    /// </summary>
+    public static string Word(string segment)
+    {
+        if (IsPlaceholder(segment)) return segment;
+        var call = segment.IndexOf('(');
+        var name = call > 0 ? segment[..call] : segment;
+        return Regex.IsMatch(name, @"^[A-Za-z]\w*(\.[A-Za-z]\w*)+$") ? name[(name.LastIndexOf('.') + 1)..] : name;
     }
 
     private static bool IsName(string[] segments, int i) =>
@@ -44,7 +56,7 @@ internal static partial class PathShape
         var placeholder = Enumerable.Range(0, resource).LastOrDefault(i => IsPlaceholder(segments[i]), -1);
         var owner = placeholder < 0 ? -1 : Enumerable.Range(0, placeholder).LastOrDefault(IsName, -1);
         var names = Enumerable.Range(0, resource).Where(IsName).ToList();
-        return owner < 0 ? names.TakeLast(1).Select(i => segments[i]).ToList() : names.Where(i => i >= owner).Select(i => segments[i]).ToList();
+        return owner < 0 ? names.TakeLast(1).Select(i => Word(segments[i])).ToList() : names.Where(i => i >= owner).Select(i => Word(segments[i])).ToList();
     }
 
     /// <summary>

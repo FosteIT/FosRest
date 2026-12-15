@@ -50,8 +50,8 @@ public static partial class SwaggerTopLevel
         if (paths is null) return [];
         var extraPatterns = (itemPathPatterns ?? []).Where(p => p != "{list}/{id}").Select(PatternRegex).ToList();
 
-        // Nested: paths with a JSON GET by shape, the first spelling kept.
-        var byShape = new Dictionary<string, string>(StringComparer.Ordinal);
+        // Nested: paths with a JSON GET by shape, in any case (Azure's resourceGroups and resourcegroups), the first spelling kept.
+        var byShape = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (nested)
             foreach (var (path, ops) in paths)
                 if (ops.Has("get") && ReturnsJson(document, ops.Prop("get"))) byShape.TryAdd(PathShape.Of(path), path);
@@ -106,7 +106,7 @@ public static partial class SwaggerTopLevel
         if (nested)
         {
             // The other keys' item paths are the same resources, not lists of their own.
-            claimed = byList.SelectMany(g => g.Select(r => r.ItemPath!).Append(g.Key)).Select(PathShape.Of).ToHashSet(StringComparer.Ordinal);
+            claimed = byList.SelectMany(g => g.Select(r => r.ItemPath!).Append(g.Key)).Select(PathShape.Of).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var (shape, path) in byShape)
             {
                 if (claimed.Contains(shape)) continue;

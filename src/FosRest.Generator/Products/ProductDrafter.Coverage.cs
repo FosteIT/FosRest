@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using System.Text.Json.Nodes;
 using FosRest.Generator.Drafting;
 using FosRest.Generator.Model;
@@ -74,10 +75,12 @@ public static partial class ProductDrafter
         var twin = c.PathNoun is null ? null : kept.FirstOrDefault(d => ReferenceEquals(d.Document, c.Document) && Same(d.Module, c.Module) && d.PathNoun is not null && Same(d.PathNoun, c.PathNoun));
         if (twin is not null)
         {
-            static List<string> Keys(string path) => Naming.PathParams(path).ToList();
+            // The spec's own placeholders, any spelling (Graph's {user-id}).
+            static List<string> Keys(string path) => Regex.Matches(path, @"\{([^}/]+)\}").Select(m => m.Groups[1].Value).Distinct().ToList();
             static string Plain(string name) => name.Replace("_", "").Replace("-", "").ToLowerInvariant();
             var mine = Keys(c.ItemPath ?? c.ListPath);
-            var theirs = Keys(twin.ItemPath ?? twin.ListPath);
+            // Like with like: a list alone against the kept one's list.
+            var theirs = Keys(c.ItemPath is null ? twin.ListPath : twin.ItemPath ?? twin.ListPath);
             var query = QueryNames(c.Document, twin.ListPath).Select(Plain).ToHashSet();
             var unreached = mine.Count <= theirs.Count ? [] : mine.Where(k => !theirs.Any(t => Plain(t) == Plain(k)) && !query.Contains(Plain(k))).ToList();
             if (unreached.Count == 0) return (CoverageStatus.SameByAnotherKey, $"Get-{prefix}{twin.FinalNoun}", null);

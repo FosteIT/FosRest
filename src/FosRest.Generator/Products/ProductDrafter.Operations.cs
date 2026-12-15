@@ -137,6 +137,23 @@ public static partial class ProductDrafter
             taken[Key(c.Module, "Invoke", config.Engine + "Request")] = "";
         }
 
+        // The same across spec files (Azure's virtual machines in two of Compute's): a write another file's resource
+        // sends is that one's, and a path below another file's resource is that resource's.
+        var coveredAnywhere = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var ownersAnywhere = new Dictionary<string, List<Candidate>>(StringComparer.OrdinalIgnoreCase);
+        void Own(string path, Candidate c) { if (ownersAnywhere.TryGetValue(KeyShape(path), out var list)) list.Add(c); else ownersAnywhere[KeyShape(path)] = [c]; }
+        foreach (var (c, config) in drafted)
+        {
+            Own(c.ListPath, c);
+            if (c.ItemPath is null) continue;
+            Own(c.ItemPath, c);
+            string Cmdlet(string verb) => $"{verb}-{product.Prefix}{config.Noun}";
+            if (config.Verbs.Contains("New"))
+                coveredAnywhere.TryAdd(string.Equals(config.CreateVerb, "Put", StringComparison.OrdinalIgnoreCase) ? "put " + KeyShape(c.ItemPath) : "post " + KeyShape(c.ListPath), Cmdlet("New"));
+            if (config.Verbs.Contains("Set")) coveredAnywhere.TryAdd((config.UpdateVerb ?? "patch").ToLowerInvariant() + " " + KeyShape(c.ItemPath), Cmdlet("Set"));
+            if (config.Verbs.Contains("Remove")) coveredAnywhere.TryAdd("delete " + KeyShape(c.ItemPath), Cmdlet("Remove"));
+        }
+
         foreach (var spec in specs.OrderBy(s => s.Label, StringComparer.Ordinal))
         {
             var (source, document) = (spec.Source, spec.Document);
@@ -164,15 +181,21 @@ public static partial class ProductDrafter
             {
                 if (!PathFilter.Keep(source, null, path)) continue;
                 foreach (var method in WriteMethods)
-                    if (ops.Has(method) && !covered.Contains(method + " " + KeyShape(path)))
-                        writes.Add((path, method, writes.Count));
+                {
+                    if (!ops.Has(method) || covered.Contains(method + " " + KeyShape(path))) continue;
+                    if (coveredAnywhere.TryGetValue(method + " " + KeyShape(path), out var elsewhere))
+                        notes.Note(document, method, path, CoverageStatus.OtherSpecFile, elsewhere);
+                    else writes.Add((path, method, writes.Count));
+                }
                 if (ops.Has("get") && !SwaggerTopLevel.ReturnsJson(document, ops.Prop("get")))
                     writes.Add((path, "get", writes.Count));
             }
             var kept = writes.GroupBy(w => w.Method + " " + KeyShape(w.Path))
                 .Select(g => g.OrderBy(w => w.Path.Count(ch => ch == '{')).ThenBy(w => w.Path.Length).ThenBy(w => w.Order).First())
                 // Names go to the plainest paths first: /assets/{assetId}/archive before /assets/templateId/{templateId}/{assetId}/archive.
-                .OrderBy(w => w.Path.Count(ch => ch == '{')).ThenBy(w => w.Order).ToList();
+                // Azure's resource group scope first, its names plain (see ArmScope).
+                .OrderBy(w => source.Convention == CrudConvention.Arm ? ArmScope(w.Path).Rank : 0)
+                .ThenBy(w => w.Path.Count(ch => ch == '{')).ThenBy(w => w.Order).ToList();
 
             foreach (var (path, method, _) in kept)
             {
@@ -183,12 +206,15 @@ public static partial class ProductDrafter
 
                 // An action at the end - /incidents/id/{id}/archive, /reservations/{id}/participants/add - unless it can be read.
                 string? verb = method == "get" ? "Get" : null, suffix = "", action = null;
-                var word = FirstWord(segments[^1]);
-                if (segments.Count >= 2 && !PathShape.IsPlaceholder(segments[^1]) && !paths.Prop(path).Has("get") && ActionVerbs.TryGetValue(word, out var actionVerb))
+                var last = PathShape.Word(segments[^1]);
+                var word = FirstWord(last);
+                // An OData action (Graph's .../microsoft.graph.permanentDelete) is one whatever its word: Invoke if no other.
+                var actionVerb = ActionVerbs.GetValueOrDefault(word) ?? (last != segments[^1] ? "Invoke" : null);
+                if (segments.Count >= 2 && !PathShape.IsPlaceholder(segments[^1]) && !paths.Prop(path).Has("get") && actionVerb is not null)
                 {
                     verb = actionVerb;
-                    suffix = actionVerb == "Invoke" ? Naming.PascalCase(segments[^1]) : Naming.PascalCase(segments[^1][word.Length..]);
-                    action = segments[^1];
+                    suffix = actionVerb == "Invoke" ? Naming.PascalCase(last) : Naming.PascalCase(last[word.Length..]);
+                    action = last;
                     segments.RemoveAt(segments.Count - 1);
                 }
                 var isItem = PathShape.IsPlaceholder(segments[^1]);
@@ -204,7 +230,8 @@ public static partial class ProductDrafter
                 var collection = segments.ToList();
                 while (collection.Count > 0)
                 {
-                    if (owner is null) owners.TryGetValue(KeyShape("/" + string.Join("/", collection)), out owner);
+                    if (owner is null && !owners.TryGetValue(KeyShape("/" + string.Join("/", collection)), out owner))
+                        owner = ownersAnywhere.GetValueOrDefault(KeyShape("/" + string.Join("/", collection)))?.FirstOrDefault(o => o.Source == source && o.Service == spec.RawService);
                     if (!PathShape.IsPlaceholder(collection[^1])) break;
                     var placeholder = collection[^1][1..^1];
                     collection.RemoveAt(collection.Count - 1);
@@ -216,6 +243,10 @@ public static partial class ProductDrafter
                 // The action the only name (Cloudflare's /v1/verify): it names the cmdlet, Invoke-FosCloudflareVerify.
                 if (action is not null && suffix.Length == 0 && PathShape.NameSegments("/" + string.Join("/", collection)).Count == 0)
                     (collection, verb, action) = ([.. segments, action], "Invoke", null);
+                // A path that is only an id (Azure's PUT /{resourceId}): the operationIds' group names it, ...ById
+                // (Resources_CreateOrUpdateById is New-AzureResourceById) - as its resource, if it has one, is named already.
+                if (segments.Count == 1 && isItem && action is null && IdOnlyGroup(document, path) is { } group)
+                    (collection, suffix) = ([group], owner is null ? "ById" : "");
                 if (collection.Count == 0 || PathShape.NameSegments("/" + string.Join("/", collection)).Count == 0)
                 {
                     log.Warn($"{label}: nothing in the path to name a cmdlet after - no cmdlet.");
@@ -238,6 +269,11 @@ public static partial class ProductDrafter
                 var module = owner?.Module ?? made.Module;
                 var nouns = new[] { owner?.FinalNoun ?? made.DefaultNoun, made.CollisionNoun, made.PathNoun }
                     .OfType<string>().Select(n => n + suffix).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                // Azure's same operation at several scopes (whatIf of a resource group's deployment and of a
+                // subscription's): the resource group's plain, as for resources, the others with their scope after the engine.
+                if (source.Convention == CrudConvention.Arm && ArmScope(path).Word is { Length: > 0 } scopeWord)
+                    nouns.Insert(1, WithArmScope(nouns[0], product.EngineOf(source).Name, scopeWord));
+                nouns = nouns.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                 // No resource of its own to be named after: the operationId names it, verb and all (checkinNetworkSmDevices).
                 if (owner is null && source.NounFromOperationId && OperationIdName(op, product.EngineOf(source).Name) is { } named)
                     (verb, nouns) = (named.Verb, [named.Noun]);
@@ -312,7 +348,8 @@ public static partial class ProductDrafter
     /// <summary>The verb the operationId's first word names, else the summary's (<c>Creates</c> → create).</summary>
     private static string? Intent(JsonNode op)
     {
-        if (op.Str("operationId") is { Length: > 0 } id && IntentVerbs.TryGetValue(FirstWord(id), out var verb)) return verb;
+        // Azure's Group_Action: the action's (Resources_CreateOrUpdateById is a create).
+        if (op.Str("operationId") is { Length: > 0 } id && IntentVerbs.TryGetValue(FirstWord(Regex.Replace(id, "^[A-Z][A-Za-z]*_(?=[A-Z])", "")), out var verb)) return verb;
         var summary = FirstWord(op.Str("summary")?.Trim() ?? "");
         if (IntentVerbs.TryGetValue(summary, out verb)) return verb;
         return summary.Length > 2 && summary.EndsWith('s') && IntentVerbs.TryGetValue(summary[..^1], out verb) ? verb : null;
