@@ -2,7 +2,11 @@
 # FosRest.Engine, FosRest.Engine.PowerShell, FosRest.Extensions.DependencyInjection and FosRest.Tool, all 0.3.0-preview.1,
 # after a build and every test. Nothing else publishes; nuget.org versions can be unlisted but never deleted.
 #
-# Needs the repository secret NUGET_API_KEY: a nuget.org API key allowed to push FosRest.* packages.
+# nuget.org by trusted publishing, as Fostry's release does: no key is stored. Needs
+#   - a "release" environment on this repository that deploys only from v* tags;
+#   - a nuget.org trusted publishing policy for FosteIT/FosRest, workflow release.yml, environment release, under the
+#     account that owns the FosRest.* packages;
+#   - NUGET_USER (the organization's variable, or a secret): that account's nuget.org profile name, not an email.
 name: Release
 
 on:
@@ -11,15 +15,18 @@ on:
 
 permissions:
   contents: write   # the GitHub release with the packages attached
+  id-token: write   # nuget.org's trusted publishing, by OIDC
 
 jobs:
   release:
     # Windows: the engine's tests include its Windows-only parts (the sign-in cache's DPAPI).
     runs-on: windows-latest
+    # nuget.org's policy trusts this workflow in the release environment, which deploys only from v* tags.
+    environment: release
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
 
@@ -55,6 +62,13 @@ jobs:
           name: packages
           path: out/packages/*.nupkg
 
+      # A short-lived key (an hour) for this run, from nuget.org's policy: asked for just before the push.
+      - name: NuGet login
+        id: nuget
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER || secrets.NUGET_USER }}
+
       - name: Push to nuget.org
         shell: pwsh
         run: |
@@ -63,7 +77,7 @@ jobs:
               if ($LASTEXITCODE -ne 0) { throw "Pushing $($package.Name) failed." }
           }
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
 
       - name: GitHub release
         shell: pwsh
