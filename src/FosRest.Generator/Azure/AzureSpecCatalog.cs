@@ -6,6 +6,8 @@ namespace FosRest.Generator.Azure;
 /// <summary>One Azure Resource Manager Swagger file, at the version the catalog picked.</summary>
 public sealed record AzureSpecFile(string Service, string Namespace, string Stability, string Version, string File, string Path)
 {
+    /// <summary>The file's git blob id in the clone: its content's hash, known without fetching it.</summary>
+    public string? Blob { get; init; }
     public string RawUrl => $"https://raw.githubusercontent.com/Azure/azure-rest-api-specs/main/{Path}";
     /// <summary>The file name a downloaded copy is cached under: its repository path with slashes as <c>__</c>.</summary>
     public string CacheFileName => Path.Replace("/", "__");
@@ -38,6 +40,9 @@ public static partial class AzureSpecCatalog
         return repo;
     }
 
+    /// <summary>The commit the clone has checked out.</summary>
+    public static string Head(string repositoryPath) => Git(repositoryPath, "rev-parse", "HEAD").Trim();
+
     /// <param name="services">Service folder names to keep; wildcards (<c>*</c>, <c>?</c>) allowed, case-insensitive. Null keeps every one.</param>
     public static IReadOnlyList<AzureSpecFile> List(string repositoryPath, IReadOnlyList<string>? services = null)
     {
@@ -45,15 +50,19 @@ public static partial class AzureSpecCatalog
         var comparer = StringComparer.InvariantCultureIgnoreCase;
 
         var parsed = new List<(AzureSpecFile File, string GroupKey)>();
-        foreach (var path in Git(repositoryPath, "ls-tree", "-r", "--name-only", "HEAD", "--", "specification").Split('\n'))
+        // <mode> blob <id>\t<path>
+        foreach (var line in Git(repositoryPath, "ls-tree", "-r", "HEAD", "--", "specification").Split('\n'))
         {
-            var p = path.Trim();
+            var tab = line.IndexOf('\t');
+            if (tab < 0) continue;
+            var p = line[(tab + 1)..].Trim();
+            var blob = line[..tab].Split(' ')[^1];
             if (!CandidateRegex().IsMatch(p) || p.Contains("/examples/", StringComparison.Ordinal)) continue;
             var m = PartsRegex().Match(p);
             if (!m.Success) continue;
             var service = m.Groups["service"].Value;
             if (filters is not null && !filters.Any(f => f.IsMatch(service))) continue;
-            parsed.Add((new AzureSpecFile(service, m.Groups["namespace"].Value, m.Groups["stability"].Value, m.Groups["version"].Value, m.Groups["file"].Value, p),
+            parsed.Add((new AzureSpecFile(service, m.Groups["namespace"].Value, m.Groups["stability"].Value, m.Groups["version"].Value, m.Groups["file"].Value, p) { Blob = blob },
                 StabilityRegex().Replace(p, "/")));
         }
 

@@ -27,6 +27,31 @@ public static partial class MamlHelpWriter
     /// <returns>The help file's path and how many cmdlets it documents.</returns>
     public static (string Path, int Cmdlets) Write(string assemblyPath, string outputDirectory, IEnumerable<string>? searchDirectories = null)
     {
+        var commands = InAssembly(assemblyPath, searchDirectories, (types, docs) => types.Select(t => CommandElement(Describe(t.Type, t.Cmdlet, docs))).ToList());
+        var document = new XDocument(new XDeclaration("1.0", "utf-8", null),
+            new XElement(Msh + "helpItems", new XAttribute("schema", "maml"), commands));
+        Directory.CreateDirectory(outputDirectory);
+        var path = Path.Combine(outputDirectory, Path.GetFileName(Path.GetFullPath(assemblyPath)) + "-Help.xml");
+        document.Save(path);
+        return (path, commands.Count);
+    }
+
+    /// <summary>
+    /// Every cmdlet in <paramref name="assemblyPath"/> as Get-Help shows it: name, synopsis, parameters with their types and
+    /// sets, links - for reference docs, and for comparing two builds' cmdlets.
+    /// </summary>
+    public static IReadOnlyList<CmdletDoc> Read(string assemblyPath, IEnumerable<string>? searchDirectories = null) =>
+        InAssembly(assemblyPath, searchDirectories, (types, docs) => types.Select(t =>
+        {
+            var c = Describe(t.Type, t.Cmdlet, docs);
+            return new CmdletDoc(c.Name, string.Join(" ", c.Doc.Synopsis), c.Doc.Description, c.Sets.Where(s => s != AllSets).ToList(),
+                c.Parameters.Select(p => new CmdletParameterDoc(p.Name, p.TypeName, p.Description, p.ValidValues,
+                    p.Sets.ToDictionary(kv => kv.Key == AllSets ? "*" : kv.Key, kv => kv.Value.Mandatory))).ToList(),
+                c.Doc.Links, c.ShouldProcess);
+        }).ToList());
+
+    private static T InAssembly<T>(string assemblyPath, IEnumerable<string>? searchDirectories, Func<IEnumerable<(Type Type, CustomAttributeData Cmdlet)>, XmlDocs, T> read)
+    {
         assemblyPath = Path.GetFullPath(assemblyPath);
         var directories = new[] { Path.GetDirectoryName(assemblyPath)! }.Concat(searchDirectories ?? []).Where(Directory.Exists).Distinct().ToList();
 
@@ -40,33 +65,22 @@ public static partial class MamlHelpWriter
         using var context = new MetadataLoadContext(new PathAssemblyResolver(references));
         var assembly = context.LoadFromAssemblyPath(assemblyPath);
         var docs = XmlDocs.Load(directories);
-
-        var commands = new List<XElement>();
-        foreach (var type in assembly.GetTypes().Where(t => t is { IsClass: true, IsAbstract: false, IsPublic: true }).OrderBy(t => t.FullName))
-        {
-            var cmdlet = Attribute(type, "System.Management.Automation.CmdletAttribute");
-            if (cmdlet is null) continue;
-            commands.Add(CommandElement(type, cmdlet, docs));
-        }
-
-        var document = new XDocument(new XDeclaration("1.0", "utf-8", null),
-            new XElement(Msh + "helpItems", new XAttribute("schema", "maml"), commands));
-        Directory.CreateDirectory(outputDirectory);
-        var path = Path.Combine(outputDirectory, Path.GetFileName(assemblyPath) + "-Help.xml");
-        document.Save(path);
-        return (path, commands.Count);
+        var types = assembly.GetTypes().Where(t => t is { IsClass: true, IsAbstract: false, IsPublic: true }).OrderBy(t => t.FullName, StringComparer.Ordinal)
+            .Select(t => (Type: t, Cmdlet: Attribute(t, "System.Management.Automation.CmdletAttribute")!)).Where(t => t.Cmdlet is not null);
+        // Read while the load context is open: its types are gone once it is disposed.
+        return read(types, docs);
     }
 
-    private static XElement CommandElement(Type type, CustomAttributeData cmdletAttribute, XmlDocs docs)
+    private sealed record Cmdlet(string Name, string Verb, string Noun, XmlDocs.TypeDoc Doc, List<ParameterDoc> Parameters, List<string> Sets, bool ShouldProcess, Type Type);
+
+    private static Cmdlet Describe(Type type, CustomAttributeData cmdletAttribute, XmlDocs docs)
     {
         var verb = (string)cmdletAttribute.ConstructorArguments[0].Value!;
         var noun = (string)cmdletAttribute.ConstructorArguments[1].Value!;
-        var name = $"{verb}-{noun}";
         var defaultSet = Named<string>(cmdletAttribute, "DefaultParameterSetName");
-        var typeDoc = docs.ForType(type);
-
         var parameters = Parameters(type, docs);
-        if (Named<bool>(cmdletAttribute, "SupportsShouldProcess"))
+        var shouldProcess = Named<bool>(cmdletAttribute, "SupportsShouldProcess");
+        if (shouldProcess)
         {
             // Common parameters PowerShell adds itself, so no property declares them; help lists them as platyPS does.
             Dictionary<string, Usage> All() => new() { [AllSets] = new Usage(false, null, "False") };
@@ -76,6 +90,12 @@ public static partial class MamlHelpWriter
         var sets = parameters.SelectMany(p => p.Sets.Keys).Where(s => s != AllSets).Distinct().ToList();
         if (sets.Count == 0) sets.Add(AllSets);
         sets = sets.OrderBy(s => s == defaultSet ? 0 : 1).ThenBy(s => s, StringComparer.Ordinal).ToList();
+        return new Cmdlet($"{verb}-{noun}", verb, noun, docs.ForType(type), parameters, sets, shouldProcess, type);
+    }
+
+    private static XElement CommandElement(Cmdlet command)
+    {
+        var (name, verb, noun, typeDoc, parameters, sets, type) = (command.Name, command.Verb, command.Noun, command.Doc, command.Parameters, command.Sets, command.Type);
 
         var syntax = sets.Select(set =>
         {
@@ -131,6 +151,14 @@ public static partial class MamlHelpWriter
     }
 
     private sealed record Usage(bool Mandatory, int? Position, string Pipeline);
+
+    /// <summary>One cmdlet as Get-Help shows it.</summary>
+    /// <param name="Sets">Its parameter sets, the default first; none when it has just one.</param>
+    public sealed record CmdletDoc(string Name, string Synopsis, IReadOnlyList<string> Description, IReadOnlyList<string> Sets,
+        IReadOnlyList<CmdletParameterDoc> Parameters, IReadOnlyList<string> Links, bool ShouldProcess);
+
+    /// <param name="Mandatory">By parameter set (<c>*</c>: every set): whether it is mandatory there.</param>
+    public sealed record CmdletParameterDoc(string Name, string Type, string? Description, IReadOnlyList<string> ValidValues, IReadOnlyDictionary<string, bool> Mandatory);
 
     private sealed record ParameterDoc(string Name, string TypeName, bool IsSwitch, bool IsArray, string? Description, IReadOnlyList<string> Aliases,
         IReadOnlyList<string> ValidValues, string? Range, Dictionary<string, Usage> Sets);

@@ -7,6 +7,9 @@ fosrest generate <product.json> [options]    generate and compile from the resou
 fosrest test <out> [options]                 call every cmdlet against a fake API on localhost
 fosrest install <modules> [--destination <dir>]   install built modules into your PowerShell module folder
 fosrest help-file <module.dll> [--out <dir>] write Get-Help text for a binary module's cmdlets
+fosrest specs <product.json> [--update] [--check]   fetch the specs and compare them with api-lock.json
+fosrest docs <product.json> [--out <dir>]    write reference/ and the README's module table from a build
+fosrest diff <product.json> [--since <rev>] [--changelog] [--set-version]   what changed for callers, and the version that makes
 fosrest help                                 this list, with every option
 ```
 
@@ -113,6 +116,91 @@ Writes `en-US/<assembly>.dll-Help.xml`, the MAML file `Get-Help` reads, from a b
 XML doc comments. `build` and `generate` do this for every generated module. This command is for modules built some
 other way.
 
+## specs
+
+```powershell
+fosrest specs ./product.json            # compare with api-lock.json, and write it if anything changed
+fosrest specs ./product.json --update   # download the specs again first
+fosrest specs ./product.json --check    # write nothing; exit 6 if a spec changed
+```
+
+`api-lock.json` beside the product file lists every spec file the product reads: its path, the URL it comes from, the
+API version in its `info.version`, and a hash of its content (for the Azure catalog, the git blob id, and the
+azure-rest-api-specs commit). Commit it with the product. `specs` fetches the specs as `build` would and says which were
+added, removed or changed since, with the versions they went from and to:
+
+```
+Specs: 16; 1 changed, 0 added, 0 removed since api-lock.json.
+  changed api-docs/specs/change.yaml (1.42.0 -> 1.43.0)
+```
+
+A scheduled job runs `fosrest specs --update --check`, and only when it exits 6 builds the product and opens a pull
+request.
+
+## docs
+
+```powershell
+fosrest build ./product.json
+fosrest docs ./product.json
+```
+
+Writes `reference/` beside the product file from the build in `out/` (or `--out`):
+
+| File | What |
+|---|---|
+| `reference/<Module>.md` | Each cmdlet's synopsis, syntax per parameter set, and parameters. |
+| `reference/<Module>.json` | The same cmdlets as `diff` reads them: each parameter's type, its sets and whether it is mandatory there, its valid values. |
+| `reference/coverage.md` | The build's `coverage.md`: every API operation and the cmdlet that sends it. |
+
+A module no longer built has its files removed (not with `--only`). The README beside the product gets a table of the
+modules with links to their pages, the coverage, and the spec versions it was built from, between two markers you put
+where it should go:
+
+```markdown
+<!-- fosrest:reference -->
+<!-- /fosrest:reference -->
+```
+
+The rest of the README is left as it is. Commit `reference/` with the product: `diff` compares with it.
+
+## diff
+
+```powershell
+fosrest diff ./product.json                               # since HEAD
+fosrest diff ./product.json --since v0.2.0 --changelog --set-version
+fosrest diff ./old-reference ./new-reference             # two folders of <Module>.json
+```
+
+Compares `reference/*.json` and `api-lock.json` in the working tree with the same files at a commit (`--since`, default
+`HEAD`), so run it after `specs` and `docs`. It lists what changed for callers and how far that moves the product's
+`version`:
+
+| Bump | When |
+|---|---|
+| Major | A module, cmdlet or parameter removed; a parameter's type changed; a parameter mandatory where it wasn't; a parameter set or a valid value gone. A script that worked may break. |
+| Minor | A module, cmdlet, parameter or valid value added; a parameter no longer mandatory. |
+| Patch | Only a synopsis or a spec changed. |
+
+Before 1.0.0 a breaking change moves the minor version and anything else the patch version (`0.1.0` -> `0.2.0` or
+`0.1.1`). A prerelease counts up its last number (`0.3.0-preview.1` -> `0.3.0-preview.2`). `--set-version` writes the
+new version into `product.json`, and `--changelog` puts an entry on top of `CHANGELOG.md` beside it:
+
+```markdown
+## 0.2.0 - 2026-12-16
+
+API specs:
+
+- changed api-docs/specs/change.yaml (1.42.0 -> 1.43.0)
+
+Breaking:
+
+- Removed: Get-FosTOPdeskIncidentDeescalationReason
+
+New:
+
+- New: Get-FosTOPdeskReservationNote
+```
+
 ## Exit codes
 
 | Code | |
@@ -123,3 +211,4 @@ other way.
 | 3 | The generated projects didn't compile. |
 | 4 | `test`: a cmdlet failed. |
 | 5 | `install`: a module couldn't be installed. |
+| 6 | `specs --check`: a spec changed, or there is no `api-lock.json`. |

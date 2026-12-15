@@ -16,8 +16,10 @@ internal static class Program
           fosrest build <product.json> [options]     draft, generate and compile every module
           fosrest draft <product.json> [options]     draft resource configs only (out/ResourceConfig)
           fosrest generate <product.json> [options]  generate and compile from out/ResourceConfig as it is (hand-edited configs)
+          fosrest specs <product.json> [--update] [--check]  list the specs the product reads in api-lock.json beside it,
+                                                     and what changed since; --check writes nothing and exits 6 on a change
           fosrest help-file <module.dll> [--out <dir>]  write Get-Help text (MAML) for a binary module's cmdlets (default: en-US/ beside it)
-        """ + "\n" + ScriptCommands.Usage + "\n" + """
+        """ + "\n" + ReferenceCommands.Usage + "\n" + ScriptCommands.Usage + "\n" + """
 
         Output (under --out): ResourceConfig/ drafted configs, src/ generated projects, modules/ importable PowerShell
         modules (with FosRest.Engine), packages/ client NuGet packages (with --pack).
@@ -29,6 +31,7 @@ internal static class Program
           --update             download specs again
           --duplicate-nouns <LatestApiVersion|First>   which spec file wins when several define a noun
           --verbs <a,b,...>    only these verbs (Get, New, Set, Remove, Operations) in place of each source's own; * for all
+          --check              specs: compare with api-lock.json only
           --clean              delete the output folder's generated content first
           --pack               also write the client libraries' NuGet packages
           --no-compile         write the projects but don't build them
@@ -65,6 +68,21 @@ internal static class Program
             }
         }
 
+        if (args.Length >= 2 && args[0] == "diff")
+        {
+            // diff <product.json> or diff <old dir> <new dir>: the leading arguments, then the options.
+            var positional = args.Skip(1).TakeWhile(a => !a.StartsWith("--", StringComparison.Ordinal)).ToList();
+            try
+            {
+                return ReferenceCommands.Diff(positional, CliOptions.Parse(args.Skip(1 + positional.Count)));
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or ArgumentException or InvalidOperationException or System.Text.Json.JsonException)
+            {
+                Console.Error.WriteLine($"fosrest: {ex.Message}");
+                return 2;
+            }
+        }
+
         if (args.Length < 2 || args[0] is "-h" or "--help" or "help")
         {
             Console.WriteLine(Usage);
@@ -85,6 +103,10 @@ internal static class Program
                 case "draft":
                     await DraftAsync(product, productDir, outDir, options, log);
                     return 0;
+                case "specs":
+                    return await SpecsAsync(product, productDir, options, log);
+                case "docs":
+                    return ReferenceCommands.Docs(productPath, options);
                 case "build":
                 {
                     var drafted = await DraftAsync(product, productDir, outDir, options, log);
@@ -191,6 +213,38 @@ internal static class Program
         File.WriteAllText(file, w.ToString());
     }
 
+    /// <summary>
+    /// <c>fosrest specs</c>: the specs the product reads against its api-lock.json - each one added, removed or changed
+    /// (with the API version it went from and to) - and the lock written, unless --check, which exits 6 on any change.
+    /// </summary>
+    private static async Task<int> SpecsAsync(ProductDefinition product, string productDir, CliOptions options, IDraftLog log)
+    {
+        var lockPath = Path.Combine(productDir, SpecLock.FileName);
+        var now = await SpecLock.ComputeAsync(product, new DraftOptions
+        {
+            ProductDirectory = productDir,
+            Update = options.Update,
+            Services = options.Services,
+            SpecCacheDirectory = options.SpecCache is null ? null : Path.GetFullPath(options.SpecCache),
+            AzureRepositoryCache = options.AzureRepoCache is null ? null : Path.GetFullPath(options.AzureRepoCache),
+            Log = log,
+        });
+        var old = SpecLock.Load(lockPath);
+        var changes = SpecLock.Compare(old, now);
+        Console.WriteLine(old is null
+            ? $"Specs: {now.Specs.Count}, no {SpecLock.FileName} yet."
+            : $"Specs: {now.Specs.Count}; {changes.Count(c => c.Kind == "changed")} changed, {changes.Count(c => c.Kind == "added")} added, {changes.Count(c => c.Kind == "removed")} removed since {SpecLock.FileName}.");
+        foreach (var change in old is null ? [] : options.Verbose ? changes : changes.Take(50)) Console.WriteLine("  " + change);
+        if (old is not null && !options.Verbose && changes.Count > 50) Console.WriteLine($"  ... and {changes.Count - 50} more (--verbose)");
+        if (options.Check) return changes.Count > 0 || old is null ? 6 : 0;
+        if (old is null || changes.Count > 0 || old.AzureSpecsCommit != now.AzureSpecsCommit)
+        {
+            now.Save(lockPath);
+            Console.WriteLine($"Wrote {lockPath}");
+        }
+        return 0;
+    }
+
     internal static async Task<DraftResult> DraftAsync(ProductDefinition product, string productDir, string outDir, CliOptions options, IDraftLog log)
     {
         var watch = Stopwatch.StartNew();
@@ -236,6 +290,10 @@ internal sealed class CliOptions
     public List<string>? Only { get; private set; }
     public bool Update { get; private set; }
     public bool Clean { get; private set; }
+    public bool Check { get; private set; }
+    public string? Since { get; private set; }
+    public bool Changelog { get; private set; }
+    public bool SetVersion { get; private set; }
     public bool Verbose { get; private set; }
     public DuplicateNounRule? DuplicateNouns { get; private set; }
     public bool KeepDuplicates { get; private set; }
@@ -270,6 +328,10 @@ internal sealed class CliOptions
                 case "--spec-cache": o.SpecCache = Next("--spec-cache"); break;
                 case "--azure-repo-cache": o.AzureRepoCache = Next("--azure-repo-cache"); break;
                 case "--clean": o.Clean = true; break;
+                case "--check": o.Check = true; break;
+                case "--since": o.Since = Next("--since"); break;
+                case "--changelog": o.Changelog = true; break;
+                case "--set-version": o.SetVersion = true; break;
                 case "--verbose": o.Verbose = true; break;
                 case "--duplicate-nouns": o.DuplicateNouns = Enum.Parse<DuplicateNounRule>(Next("--duplicate-nouns"), ignoreCase: true); break;
                 default: throw new ArgumentException($"Unknown option '{e.Current}'.");

@@ -520,12 +520,7 @@ public static partial class ProductDrafter
         if (!SpecSource.IsUrl(spec) && (spec.Contains('*') || spec.Contains('?')))
         {
             if (source.Kind != SourceKind.SwaggerTopLevel) throw new InvalidDataException("Only SwaggerTopLevel sources take a folder of specs.");
-            var folder = Path.GetDirectoryName(spec)!;
-            var depth = SearchOption.TopDirectoryOnly;
-            if (Path.GetFileName(folder) == "**") (folder, depth) = (Path.GetDirectoryName(folder)!, SearchOption.AllDirectories);
-            var files = Directory.Exists(folder)
-                ? Directory.GetFiles(folder, Path.GetFileName(spec), depth).OrderBy(f => Path.GetRelativePath(folder, f).Replace(Path.DirectorySeparatorChar, '/'), StringComparer.Ordinal).ToList()
-                : [];
+            var files = SpecFolderFiles(spec);
             if (files.Count == 0) throw new InvalidDataException($"No spec files match '{source.Spec}'.");
             var loaded = new List<(string File, JsonObject Document)>();
             foreach (var file in files)
@@ -569,6 +564,20 @@ public static partial class ProductDrafter
             }
         }
         return found;
+    }
+
+    /// <summary>
+    /// The files a folder spec (<c>api-docs/specs/*</c>, or <c>api-docs/specs/**/*.json</c> for subfolders too) names, in
+    /// a fixed order; none when the folder doesn't exist.
+    /// </summary>
+    internal static List<string> SpecFolderFiles(string spec)
+    {
+        var folder = Path.GetDirectoryName(spec)!;
+        var depth = SearchOption.TopDirectoryOnly;
+        if (Path.GetFileName(folder) == "**") (folder, depth) = (Path.GetDirectoryName(folder)!, SearchOption.AllDirectories);
+        return Directory.Exists(folder)
+            ? Directory.GetFiles(folder, Path.GetFileName(spec), depth).OrderBy(f => Path.GetRelativePath(folder, f).Replace(Path.DirectorySeparatorChar, '/'), StringComparer.Ordinal).ToList()
+            : [];
     }
 
     /// <summary>A spec as the drafter reads it: a JSON-RPC one (FortiManager's) as the REST API it amounts to.</summary>
