@@ -62,8 +62,12 @@ Pushing a tag `v<version>` releases: `v0.3.0-preview.1`, `v0.3.0`.
 2. builds and tests at that version;
 3. packs `FosRest.Engine`, `FosRest.Engine.PowerShell` (with the laid-out module in its `module/` folder),
    `FosRest.Extensions.DependencyInjection` and `FosRest.Tool`, and checks that exactly those four were packed;
-4. pushes them to nuget.org;
-5. makes a GitHub release with the packages attached. A version with a `-` is a prerelease.
+4. checks the `FosRest.Engine` module as the PowerShell Gallery gets it, the `module/` folder of
+   `FosRest.Engine.PowerShell`'s package: [`tools/Publish-GalleryModule.ps1`](../tools/Publish-GalleryModule.ps1)
+   publishes it to a folder repository, saves it from there and imports it. CI does the same on every push;
+5. pushes the packages to nuget.org;
+6. publishes the module to the PowerShell Gallery, unless that version is there already;
+7. makes a GitHub release with the packages attached. A version with a `-` is a prerelease.
 
 The push uses nuget.org's trusted publishing, so no API key is stored. The workflow runs in the repository's `release`
 environment, which deploys only from `v*` tags. A nuget.org trusted publishing policy for `FosteIT/FosRest`, workflow
@@ -71,7 +75,11 @@ environment, which deploys only from `v*` tags. A nuget.org trusted publishing p
 names the nuget.org account the policy belongs to. For a private repository, a new policy is only active for 7 days
 until its first publish.
 
-A version on nuget.org can be unlisted but never deleted or replaced. Run the build, the tests and the family builds
+The PowerShell Gallery has no trusted publishing. It takes an API key: the `FOSTEIT_PSGALLERY_APIKEY` secret, scoped to
+push `FosRest.Engine`. The release stops before publishing anything if the secret is missing. A Gallery key lasts at
+most a year; renew it before then.
+
+A version on nuget.org or the Gallery can be unlisted but never deleted or replaced. Run the build, the tests and the family builds
 before tagging.
 
 ### Versions

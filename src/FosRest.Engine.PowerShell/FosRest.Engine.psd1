@@ -29,8 +29,11 @@
 
     PrivateData          = @{
         PSData = @{
-            Tags       = @('REST', 'OpenAPI', 'OAuth2', 'API', 'PSEdition_Core')
-            Prerelease = '{{Prerelease}}'
+            Tags         = @('FosRest', 'REST', 'OpenAPI', 'OAuth2', 'API', 'PSEdition_Core', 'Windows', 'Linux', 'MacOS')
+            ProjectUri   = 'https://github.com/FosteIT/FosRest'
+            LicenseUri   = 'https://opensource.org/license/mit'
+            ReleaseNotes = 'https://github.com/FosteIT/FosRest/releases/tag/v{{Version}}'
+            Prerelease   = '{{Prerelease}}'
         }
     }
 }

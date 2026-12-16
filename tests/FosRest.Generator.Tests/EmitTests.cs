@@ -52,6 +52,37 @@ public class EmitTests
     }
 
     [Fact]
+    public void A_prerelease_product_s_manifest_splits_its_version_as_the_gallery_wants()
+    {
+        var product = new ProductDefinition
+        {
+            Name = "My API", Version = "0.2.0-preview.1", Engine = new EngineReference("Graph", null), Sources = [],
+            ProjectUri = "https://example.com/fos", LicenseUri = "https://example.com/license",
+            ReleaseNotes = "https://example.com/releases/v{version}", Tags = ["Service Desk", "rest"],
+        };
+        var manifest = ProjectEmitter.Manifest(ModuleModel.Create(product, "Fos.Graph", [Config()]), "0.3.1");
+
+        Assert.Contains("ModuleVersion        = '0.2.0'", manifest);
+        Assert.Contains("            Tags         = @('FosRest', 'REST', 'API', 'PSEdition_Core', 'MyAPI', 'ServiceDesk')\n", manifest);
+        Assert.Contains("            ProjectUri   = 'https://example.com/fos'\n", manifest);
+        Assert.Contains("            LicenseUri   = 'https://example.com/license'\n", manifest);
+        Assert.Contains("            ReleaseNotes = 'https://example.com/releases/v0.2.0-preview.1'\n", manifest);
+        Assert.Contains("            Prerelease   = 'preview1'\n", manifest);
+    }
+
+    [Fact]
+    public void A_release_s_manifest_has_no_prerelease_and_only_the_links_it_was_given()
+    {
+        var manifest = ProjectEmitter.Manifest(ModuleModel.Create(Product, "Fos.Graph", [Config()]), "0.3.1");
+
+        Assert.Contains("ModuleVersion        = '0.1.0'", manifest);
+        Assert.DoesNotContain("Prerelease", manifest);
+        Assert.DoesNotContain("ProjectUri", manifest);
+        Assert.Equal("", ProjectEmitter.ModulePrerelease("1.0.0+build.5"));
+        Assert.Equal("rc2", ProjectEmitter.ModulePrerelease("1.0.0-rc.2+build.5"));
+    }
+
+    [Fact]
     public void Microsoft_engines_connect_with_the_entra_parameter_sets()
     {
         var graph = ModuleModel.Create(Product, "Fos.Graph", [Config()]);

@@ -1,12 +1,15 @@
 # Publishes FosRest's packages to nuget.org when a version tag is pushed: v0.3.0-preview.1 packs and pushes
 # FosRest.Engine, FosRest.Engine.PowerShell, FosRest.Extensions.DependencyInjection and FosRest.Tool, all 0.3.0-preview.1,
-# after a build and every test. Nothing else publishes; nuget.org versions can be unlisted but never deleted.
+# after a build and every test, and the FosRest.Engine module to the PowerShell Gallery (0.3.0, Prerelease preview1).
+# Nothing else publishes; nuget.org and Gallery versions can be unlisted but never deleted.
 #
 # nuget.org by trusted publishing, as Fostry's release does: no key is stored. Needs
 #   - a "release" environment on this repository that deploys only from v* tags;
 #   - a nuget.org trusted publishing policy for FosteIT/FosRest, workflow release.yml, environment release, under the
 #     account that owns the FosRest.* packages;
 #   - NUGET_USER (the organization's variable, or a secret): that account's nuget.org profile name, not an email.
+# The PowerShell Gallery has no trusted publishing: it takes an API key, the FOSTEIT_PSGALLERY_APIKEY secret (the
+# organization's, or this repository's or its release environment's), scoped to push FosRest.Engine.
 name: Release
 
 on:
@@ -29,6 +32,13 @@ jobs:
       - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: 10.0.x
+
+      # The module wants PowerShell 7.6, whatever the runner has; the steps after this one run in it.
+      - name: PowerShell 7.6
+        shell: pwsh
+        run: |
+          dotnet tool install --global PowerShell --version '7.6.*'
+          Join-Path $HOME '.dotnet/tools' >> $env:GITHUB_PATH
 
       - name: Version from the tag
         id: version
@@ -57,6 +67,18 @@ jobs:
           $missing = @($expected | Where-Object { $_ -notin $packed }); $extra = @($packed | Where-Object { $_ -notin $expected })
           if ($missing -or $extra) { throw "Packed $($packed -join ', '); missing $($missing -join ', '); unexpected $($extra -join ', ')." }
 
+      # The FosRest.Engine module as the Gallery gets it (module/ of FosRest.Engine.PowerShell's package): published to
+      # a folder repository, saved and imported - before anything is published.
+      - name: Check the Gallery module
+        shell: pwsh
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          ./tools/Publish-GalleryModule.ps1 -Package "out/packages/FosRest.Engine.PowerShell.$version.nupkg" -Version $version
+          # Here, not after nuget.org has the packages: a missing key stops the release before anything is published.
+          if (-not $env:PSGALLERY_API_KEY) { throw 'The FOSTEIT_PSGALLERY_APIKEY secret is missing or empty.' }
+        env:
+          PSGALLERY_API_KEY: ${{ secrets.FOSTEIT_PSGALLERY_APIKEY }}
+
       - uses: actions/upload-artifact@v4
         with:
           name: packages
@@ -78,6 +100,15 @@ jobs:
           }
         env:
           NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+
+      # Skipped for a version the Gallery has already, so the job can be re-run.
+      - name: Push to the PowerShell Gallery
+        shell: pwsh
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          ./tools/Publish-GalleryModule.ps1 -Package "out/packages/FosRest.Engine.PowerShell.$version.nupkg" -Version $version -Publish
+        env:
+          PSGALLERY_API_KEY: ${{ secrets.FOSTEIT_PSGALLERY_APIKEY }}
 
       - name: GitHub release
         shell: pwsh

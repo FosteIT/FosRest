@@ -1,4 +1,5 @@
-# Builds and tests FosRest on Linux and Windows for every push and pull request. The Linux job also builds a small
+# Builds and tests FosRest on Linux and Windows for every push and pull request, and checks the FosRest.Engine module as
+# the PowerShell Gallery would get it. The Linux job also builds a small
 # family end to end with the fosrest tool and calls every cmdlet against the fake API (fosrest test), as a family's
 # own workflows do on ubuntu-latest.
 name: CI
@@ -30,10 +31,20 @@ jobs:
 
       # The generated modules need PowerShell 7.6 or later, whatever the runner image has.
       - name: PowerShell 7.6
-        if: runner.os == 'Linux'
+        shell: pwsh
         run: |
           dotnet tool install --global PowerShell --version '7.6.*'
-          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+          Join-Path $HOME '.dotnet/tools' >> $env:GITHUB_PATH
+
+      # The release's check of the FosRest.Engine module the PowerShell Gallery gets, on every push: a manifest the
+      # Gallery would refuse shows here, not in a release.
+      - name: Check the Gallery module
+        shell: pwsh
+        run: |
+          $packages = Join-Path $env:RUNNER_TEMP 'packages'
+          dotnet pack src/FosRest.Engine.PowerShell -c Release -p:Version=0.0.0-ci.1 -o $packages
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./tools/Publish-GalleryModule.ps1 -Package (Join-Path $packages 'FosRest.Engine.PowerShell.0.0.0-ci.1.nupkg') -Version 0.0.0-ci.1
 
       - name: Build and fake-test a product
         if: runner.os == 'Linux'

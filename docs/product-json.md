@@ -27,11 +27,15 @@ methods.
 | `engine` | required | The engine: a built-in engine's name (`"Graph"`), or a definition (below). |
 | `sources` | required | Where resources come from (below). |
 | `description` | | The modules' and packages' description. |
-| `version` | `0.1.0` | Stamped on every module and package. |
+| `version` | `0.1.0` | Stamped on every module and package. A prerelease (`0.2.0-preview.1`) is `ModuleVersion` `0.2.0` with `Prerelease` `preview1` in the module manifests. |
 | `prefix` | `Fos` | Cmdlet prefix: `Get-` + prefix + noun, `Get-FosTOPdeskIncident`. |
 | `packagePrefix` | `Fos` | A module `Fos.X` gets the client package and namespace `Fos.X` and the module assembly `Fos.X.PowerShell`. |
 | `author` | `Birk Føste` | Module and package author. |
 | `companyName` | `Foste IT ApS` | Module and package company, and the copyright holder. |
+| `projectUri` | | The modules' project page, in their manifests: what the PowerShell Gallery links to. |
+| `licenseUri` | | The modules' license, in their manifests. |
+| `releaseNotes` | | The modules' release notes, in their manifests: text or a link. `{version}` is the version: `https://github.com/me/Fos.X/releases/tag/v{version}`. |
+| `tags` | `[]` | Gallery tags beside `FosRest`, `REST`, `API`, `PSEdition_Core` and the family's name. Spaces are dropped. |
 | `propertyNames` | `Api` | The names on the cmdlets' output objects. `Api`: as the API sends them. `PascalCase`: the typed models' names (`created_on` is `CreatedOn`), each model a class of the module, so tab completion knows every property before anything runs. Needs `models` on the source. Objects sent back (`-Body`, hashtable parameters) go under the API's names again. |
 | `outputTypes` | `false` | Each cmdlet's `[OutputType]` names its model as a PowerShell type of the API's property names (in the module's `Types.ps1xml`), for tab completion with `propertyNames: Api`. Needs `models`. |
 

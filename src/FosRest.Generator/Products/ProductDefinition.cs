@@ -21,6 +21,14 @@ public sealed class ProductDefinition
     public string? Description { get; init; }
     public string Author { get; init; } = "Birk Føste";
     public string CompanyName { get; init; } = "Foste IT ApS";
+    /// <summary>The modules' project page, in their manifests (the PowerShell Gallery links it).</summary>
+    public string? ProjectUri { get; init; }
+    /// <summary>The modules' license, in their manifests.</summary>
+    public string? LicenseUri { get; init; }
+    /// <summary>The modules' release notes in their manifests: text, or a link; <c>{version}</c> is the product's version.</summary>
+    public string? ReleaseNotes { get; init; }
+    /// <summary>Gallery tags beside <c>FosRest</c>, <c>REST</c>, <c>API</c>, <c>PSEdition_Core</c> and the family's name.</summary>
+    public List<string> Tags { get; init; } = [];
     /// <summary>
     /// Client package and namespace prefix. A module named <c>{PackagePrefix}.X</c> (<c>Fos.TOPdesk</c>) gets the client package of the
     /// same name, and the module assembly <c>Fos.TOPdesk.PowerShell</c>; any other module name <c>X</c> (or <c>PS.X</c>) gets <c>{PackagePrefix}.X</c>.
