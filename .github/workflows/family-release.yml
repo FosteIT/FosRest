@@ -127,7 +127,7 @@ jobs:
         if: steps.version.outputs.version != ''
         shell: pwsh
         run: |
-          dotnet tool run fosrest test (Join-Path (Split-Path $env:PRODUCT) 'out')
+          dotnet tool run fosrest test (Join-Path (Split-Path (Resolve-Path $env:PRODUCT)) 'out')
           exit $LASTEXITCODE
 
       - name: The family's tests
@@ -144,7 +144,7 @@ jobs:
         run: |
           dotnet tool run fosrest docs $env:PRODUCT
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $changed = git status --porcelain -- (Join-Path (Split-Path $env:PRODUCT) 'reference')
+          $changed = git status --porcelain -- (Join-Path (Split-Path (Resolve-Path $env:PRODUCT)) 'reference')
           if ($changed) { throw "reference/ doesn't match this build:`n$($changed -join "`n")" }
 
       # Each module as the Gallery takes it, checked against a folder repository first (FosRest.Engine beside it, for the
@@ -156,7 +156,7 @@ jobs:
           PSGALLERY_API_KEY: ${{ secrets.psgallery-api-key }}
         run: |
           if (-not $env:PSGALLERY_API_KEY) { throw 'No PowerShell Gallery API key: pass the psgallery-api-key secret.' }
-          $modulesDir = Join-Path (Split-Path $env:PRODUCT) 'out/modules'
+          $modulesDir = Join-Path (Split-Path (Resolve-Path $env:PRODUCT)) 'out/modules'
           $modules = @(Get-ChildItem $modulesDir -Directory | Where-Object Name -ne 'FosRest.Engine')
           $local = Join-Path $env:RUNNER_TEMP 'gallery-check'
           New-Item -ItemType Directory $local -Force | Out-Null
@@ -183,8 +183,8 @@ jobs:
           $version = '${{ steps.version.outputs.version }}'
           $release = Join-Path $env:RUNNER_TEMP 'release'
           New-Item -ItemType Directory (Join-Path $release 'packages') -Force | Out-Null
-          Copy-Item (Join-Path (Split-Path $env:PRODUCT) 'out/packages/*.nupkg') (Join-Path $release 'packages')
-          $changelog = Join-Path (Split-Path $env:PRODUCT) 'CHANGELOG.md'
+          Copy-Item (Join-Path (Split-Path (Resolve-Path $env:PRODUCT)) 'out/packages/*.nupkg') (Join-Path $release 'packages')
+          $changelog = Join-Path (Split-Path (Resolve-Path $env:PRODUCT)) 'CHANGELOG.md'
           $notes = if (Test-Path $changelog) {
               $match = [regex]::Match((Get-Content $changelog -Raw), "(?ms)^## $([regex]::Escape($version))\b[^\n]*\n(.*?)(?=^## |\z)")
               if ($match.Success) { $match.Groups[1].Value.Trim() }
