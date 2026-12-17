@@ -45,7 +45,8 @@ jobs:
    - **Labels:** `api-update`, and `breaking` when something was removed or changed type.
 
 There is one pull request at a time. While it is open, every run builds it again from the default branch with the
-newest specs, and updates it if anything is different. If the build or a test fails, the pull request is still opened,
+newest specs, and updates it if anything is different: a commit of yours on the branch is replaced, so push one (a
+different version, a longer changelog entry) just before merging. If the build or a test fails, the pull request is still opened,
 as a draft, with the last lines of what failed, and the run fails, so GitHub's notification tells you.
 
 The pull request is made with the workflow's own token, so it doesn't start other workflows. The update has run the
