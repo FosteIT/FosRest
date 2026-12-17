@@ -71,6 +71,30 @@ public class EmitTests
     }
 
     [Fact]
+    public void A_product_s_notices_go_in_every_client_package_and_module()
+    {
+        var dir = Directory.CreateTempSubdirectory("fosrest-notices").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "THIRD-PARTY-NOTICES.txt"), "Spec: MIT, Copyright (c) Them\r\n");
+            File.WriteAllText(Path.Combine(dir, "product.json"), """
+                { "name": "X", "notices": "THIRD-PARTY-NOTICES.txt", "engine": { "name": "Graph", "baseUrl": "https://example.com" }, "sources": [] }
+                """);
+            var product = ProductDefinition.Load(Path.Combine(dir, "product.json"));
+            Assert.Equal(Path.Combine(dir, "THIRD-PARTY-NOTICES.txt"), product.Notices);
+
+            var client = ProjectEmitter.ClientProject(ModuleModel.Create(product, "Fos.Graph", [Config()]));
+            Assert.Contains("""<None Include="..\..\THIRD-PARTY-NOTICES.txt" Pack="true" PackagePath="" Visible="false" />""", client);
+            Assert.DoesNotContain("THIRD-PARTY", ProjectEmitter.ClientProject(ModuleModel.Create(Product, "Fos.Graph", [Config()])));
+
+            var generated = ModuleGenerator.Generate(product, new Dictionary<string, List<ResourceConfig>> { ["Fos.Graph"] = [Config()] }, Path.Combine(dir, "out"), EngineReferenceMode.FromPackages("0.3.1"));
+            Assert.Equal("Spec: MIT, Copyright (c) Them\n", File.ReadAllText(Path.Combine(dir, "out", "src", "THIRD-PARTY-NOTICES.txt")));
+            Assert.Equal(Path.Combine(dir, "out", "src", "THIRD-PARTY-NOTICES.txt"), generated.NoticesFile);
+        }
+        finally { Directory.Delete(dir, recursive: true); }
+    }
+
+    [Fact]
     public void A_licensed_product_s_client_package_says_so()
     {
         var product = new ProductDefinition

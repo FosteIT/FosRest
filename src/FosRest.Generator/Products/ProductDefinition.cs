@@ -27,6 +27,11 @@ public sealed class ProductDefinition
     public string? LicenseUri { get; init; }
     /// <summary>The license as an SPDX expression (<c>MIT</c>): the client packages' license.</summary>
     public string? License { get; init; }
+    /// <summary>
+    /// A file of notices the specs' licenses ask for (<c>THIRD-PARTY-NOTICES.txt</c>), relative to the product file: copied
+    /// into every module and packed into every client package. <see cref="Load"/> makes it a full path.
+    /// </summary>
+    public string? Notices { get; set; }
     /// <summary>The modules' release notes in their manifests: text, or a link; <c>{version}</c> is the product's version.</summary>
     public string? ReleaseNotes { get; init; }
     /// <summary>Gallery tags beside <c>FosRest</c>, <c>REST</c>, <c>API</c>, <c>PSEdition_Core</c> and the family's name.</summary>
@@ -81,9 +86,14 @@ public sealed class ProductDefinition
         Converters = { new JsonStringEnumConverter() },
     };
 
-    public static ProductDefinition Load(string path) =>
-        JsonSerializer.Deserialize<ProductDefinition>(File.ReadAllText(path), JsonOptions)
-        ?? throw new InvalidDataException($"'{path}' is empty.");
+    public static ProductDefinition Load(string path)
+    {
+        var product = JsonSerializer.Deserialize<ProductDefinition>(File.ReadAllText(path), JsonOptions)
+            ?? throw new InvalidDataException($"'{path}' is empty.");
+        if (!string.IsNullOrEmpty(product.Notices))
+            product.Notices = Path.GetFullPath(product.Notices, Path.GetDirectoryName(Path.GetFullPath(path))!);
+        return product;
+    }
 }
 
 /// <summary>The names of the properties cmdlets write (<see cref="ProductDefinition.PropertyNames"/>).</summary>

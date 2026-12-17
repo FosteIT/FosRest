@@ -70,10 +70,20 @@ internal static class ProjectEmitter
           </ItemGroup>
           <ItemGroup Condition="'$(FosRestSource)' == ''">
             <PackageReference Include="FosRest.Engine" Version="$(FosRestVersion)" />
-          </ItemGroup>
+          </ItemGroup>{Notices(m)}
         </Project>
 
         """;
+
+    // The product's notices file (ModuleGenerator copies it into src/), at the package's root.
+    private static string Notices(ModuleModel m) => m.Product.Notices is { } notices
+        ? $"""
+
+          <ItemGroup>
+            <None Include="..\..\{Xml(Path.GetFileName(notices))}" Pack="true" PackagePath="" Visible="false" />
+          </ItemGroup>
+        """.TrimEnd()
+        : "";
 
     public static string PowerShellProject(ModuleModel m) => $"""
         <Project Sdk="Microsoft.NET.Sdk">

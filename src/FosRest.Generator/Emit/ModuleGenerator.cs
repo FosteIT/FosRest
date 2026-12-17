@@ -11,6 +11,8 @@ public sealed class GenerateResult
     public List<ModuleModel> Modules { get; } = [];
     public string SolutionPath { get; set; } = "";
     public int FilesWritten { get; set; }
+    /// <summary>The product's notices file, copied into <c>src/</c>: each module gets it too.</summary>
+    public string? NoticesFile { get; set; }
     public IEnumerable<string> Warnings => Modules.SelectMany(m => m.Warnings);
 }
 
@@ -87,6 +89,15 @@ public static class ModuleGenerator
             projects.Add(Path.GetRelativePath(outDir, Path.Combine(psDir, m.PowerShellAssembly + ".csproj")));
         }
 
+        // The specs' licenses' notices: packed into each client package from here (ProjectEmitter.ClientProject), and laid
+        // beside each module by Build.
+        if (product.Notices is { } notices)
+        {
+            if (!File.Exists(notices)) throw new FileNotFoundException($"The notices file product.json names isn't there: {notices}", notices);
+            result.NoticesFile = Path.Combine(src, Path.GetFileName(notices));
+            Write(result.NoticesFile, File.ReadAllText(notices).ReplaceLineEndings("\n"));
+        }
+
         // Source left over from resources or modules that are gone would otherwise still compile.
         if (Directory.Exists(src))
         {
@@ -127,6 +138,10 @@ public static class ModuleGenerator
             if (EnginePackageModule(assets) is { } engineModule) CopyDirectory(engineModule, Path.Combine(outDir, "modules", "FosRest.Engine"));
             else log($"FosRest.Engine module not found in the FosRest.Engine.PowerShell package restored for {first.ModuleName}.");
         }
+
+        if (generated.NoticesFile is { } notices)
+            foreach (var m in generated.Modules)
+                File.Copy(notices, Path.Combine(outDir, "modules", m.ModuleName, Path.GetFileName(notices)), overwrite: true);
 
         // Get-Help text: the help file beside each module, from its cmdlets and their doc comments.
         foreach (var m in generated.Modules)

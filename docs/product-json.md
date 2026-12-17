@@ -34,6 +34,7 @@ options.
 | `projectUri` | | The modules' project page, in their manifests: what the PowerShell Gallery links to. |
 | `licenseUri` | | The modules' license, in their manifests. |
 | `license` | | The license as an SPDX expression (`MIT`): the client packages' license on nuget.org. |
+| `notices` | | A file beside `product.json` with the notices the specs' licenses ask for (`THIRD-PARTY-NOTICES.txt`): copied into every module and packed into every client package. |
 | `releaseNotes` | | The modules' release notes, in their manifests: text or a link. `{version}` is the version: `https://github.com/me/Fos.X/releases/tag/v{version}`. |
 | `tags` | `[]` | Gallery tags beside `FosRest`, `REST`, `API`, `PSEdition_Core` and the family's name. Spaces are dropped. |
 | `propertyNames` | `Api` | The names on the cmdlets' output objects. `Api`: as the API sends them. `PascalCase`: the typed models' names (`created_on` is `CreatedOn`), each model a class of the module, so tab completion knows every property before anything runs. Needs `models` on the source. Objects sent back (`-Body`, hashtable parameters) go under the API's names again. |
