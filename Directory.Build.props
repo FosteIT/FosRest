@@ -11,7 +11,7 @@
     <NoWarn>$(NoWarn);CS1591;CS1573</NoWarn>
 
     <!-- The release workflow packs with the tag's version (v0.3.0-preview.1: -p:Version=0.3.0-preview.1). -->
-    <Version>0.3.0</Version>
+    <Version>0.3.1</Version>
     <Authors>Birk Føste</Authors>
     <Company>Foste IT ApS</Company>
     <Copyright>Copyright (c) 2026 Foste IT ApS</Copyright>
