@@ -74,6 +74,11 @@ internal static class ClientEmitter
         return w.ToString();
     }
 
+    // A path parameter's C# name. The methods' own names (the request's resource, its query and body, the API version,
+    // the token) win: a path parameter called resource or query gets a suffix (Graph beta's scopedForResource(resource=)).
+    private static readonly HashSet<string> MethodNames = ["resource", "request", "query", "body", "apiVersion", "cancellationToken"];
+    internal static string Param(string name) => Naming.CamelIdentifier(name) is var id && MethodNames.Contains(id) ? id + "Value" : id;
+
     /// <summary>One operation's method on the operations class, with its body and query classes.</summary>
     public static string Operation(ModuleModel m, OperationModel o)
     {
@@ -93,7 +98,7 @@ internal static class ClientEmitter
             w.Line("/// </remarks>");
         }
         var optional = c.OptionalPrefix;
-        var args = string.Concat(o.PathParams.Select(p => $"string{(p == optional?.Param ? "?" : "")} {Naming.CamelIdentifier(p)}, "));
+        var args = string.Concat(o.PathParams.Select(p => $"string{(p == optional?.Param ? "?" : "")} {Param(p)}, "));
         var bodyType = op.Body switch
         {
             OperationBodies.Properties => o.BodyClass,
@@ -111,7 +116,7 @@ internal static class ClientEmitter
         if (m.Result(c, "Operation") is { } typed)
         {
             method = m.JsonMethodName(o);
-            var arguments = string.Concat(o.PathParams.Select(p => Naming.CamelIdentifier(p) + ", ")) + (bodyType is null ? "" : "body, ") + (o.QueryClass is null ? "" : "query, ") + "apiVersion, cancellationToken";
+            var arguments = string.Concat(o.PathParams.Select(p => Param(p) + ", ")) + (bodyType is null ? "" : "body, ") + (o.QueryClass is null ? "" : "query, ") + "apiVersion, cancellationToken";
             w.Doc($"{doc} As <see cref=\"{m.ModelsNamespace}.{typed.Model}\"/>{(typed.Type.Contains("List<") ? "s" : "")}; <c>{method}</c> has the answer as JSON."); Remarks();
             w.Line($"public Task<{typed.Type}?> {o.MethodName}({parameters}) => FosRestModels.ToModelAsync({method}({arguments}), {typed.TypeInfo});").Line();
             doc += " The answer as JSON, whatever its shape.";
@@ -119,7 +124,7 @@ internal static class ClientEmitter
         if (op.AnswersFile) doc += " The answer is a file: its bytes, content type and suggested name; null for a tolerated 404.";
         w.Doc(doc); Remarks();
         w.Open($"public Task<{(op.AnswersFile ? "FosRestDownload" : "JsonNode")}?> {method}({parameters})");
-        foreach (var p in o.PathParams.Where(p => p != optional?.Param)) w.Line($"ArgumentException.ThrowIfNullOrEmpty({Naming.CamelIdentifier(p)});");
+        foreach (var p in o.PathParams.Where(p => p != optional?.Param)) w.Line($"ArgumentException.ThrowIfNullOrEmpty({Param(p)});");
         if (bodyType is not null && op.BodyRequired) w.Line("ArgumentNullException.ThrowIfNull(body);");
         var path = PathOf(op.PathTemplate, optional);
         w.Line($"var resource = {(o.QueryClass is null ? path : $"FosRestQuery.Apply(query, {path})")};");
@@ -157,11 +162,11 @@ internal static class ClientEmitter
 
         // A parameter an optional prefix makes optional may be null: the path is then the one without it.
         var optional = c.OptionalPrefix;
-        string Args(IEnumerable<string> pathParams) => string.Concat(pathParams.Select(p => $"string{(p == optional?.Param ? "?" : "")} {Naming.CamelIdentifier(p)}, "));
+        string Args(IEnumerable<string> pathParams) => string.Concat(pathParams.Select(p => $"string{(p == optional?.Param ? "?" : "")} {Param(p)}, "));
         string Path(string template) => PathOf(template, optional);
         void Checks(IEnumerable<string> pathParams)
         {
-            foreach (var p in pathParams.Where(p => p != optional?.Param)) w.Line($"ArgumentException.ThrowIfNullOrEmpty({Naming.CamelIdentifier(p)});");
+            foreach (var p in pathParams.Where(p => p != optional?.Param)) w.Line($"ArgumentException.ThrowIfNullOrEmpty({Param(p)});");
         }
         // A JSON-RPC engine sends the query as params fields, typed: the request carries it.
         string QueryOf(string? queryClass) => r.SpecQuery && queryClass is not null ? ", query: query" : "";
@@ -175,7 +180,7 @@ internal static class ClientEmitter
         }
         const string Tail = "string? apiVersion = DefaultApiVersion, CancellationToken cancellationToken = default";
         string Names(IEnumerable<string> pathParams, bool query, bool body) =>
-            string.Concat(pathParams.Select(p => Naming.CamelIdentifier(p) + ", ")) + (query ? "query, " : "") + (body ? "body, " : "") + "apiVersion, cancellationToken";
+            string.Concat(pathParams.Select(p => Param(p) + ", ")) + (query ? "query, " : "") + (body ? "body, " : "") + "apiVersion, cancellationToken";
         // The typed method under the plain name, when the answer has a model: its JSON twin is then ...JsonAsync.
         string Name(string key, string name, string summary, string parameters, string arguments, bool list = false)
         {
@@ -342,9 +347,9 @@ internal static class ClientEmitter
     /// <summary>A path as a C# expression; with an optional prefix, the path without it when its parameter is null or empty.</summary>
     private static string PathOf(string template, Model.OptionalPrefixConfig? optional)
     {
-        var full = CodeWriter.PathExpression(template, Naming.CamelIdentifier);
+        var full = CodeWriter.PathExpression(template, Param);
         return optional?.PathWithout(template) is { } without
-            ? $"(string.IsNullOrEmpty({Naming.CamelIdentifier(optional.Param)}) ? {CodeWriter.PathExpression(without, Naming.CamelIdentifier)} : {full})"
+            ? $"(string.IsNullOrEmpty({Param(optional.Param)}) ? {CodeWriter.PathExpression(without, Param)} : {full})"
             : full;
     }
 

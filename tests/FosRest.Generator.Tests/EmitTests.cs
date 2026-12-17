@@ -70,6 +70,14 @@ public class EmitTests
         Assert.Contains("            Prerelease   = 'preview1'\n", manifest);
     }
 
+    [Theory]
+    [InlineData("resource", "resourceValue")]
+    [InlineData("query", "queryValue")]
+    [InlineData("userId", "userId")]
+    [InlineData("class", "@class")]
+    public void A_path_parameter_never_takes_a_name_the_client_method_uses(string name, string expected) =>
+        Assert.Equal(expected, ClientEmitter.Param(name));
+
     [Fact]
     public void A_product_s_notices_go_in_every_client_package_and_module()
     {
