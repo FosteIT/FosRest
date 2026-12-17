@@ -157,6 +157,8 @@ jobs:
         run: |
           if (-not $env:PSGALLERY_API_KEY) { throw 'No PowerShell Gallery API key: pass the psgallery-api-key secret.' }
           $modulesDir = Join-Path (Split-Path (Resolve-Path $env:PRODUCT)) 'out/modules'
+          # Publish-PSResource checks a manifest's RequiredModules (FosRest.Engine) on PSModulePath.
+          $env:PSModulePath = $modulesDir + [IO.Path]::PathSeparator + $env:PSModulePath
           $modules = @(Get-ChildItem $modulesDir -Directory | Where-Object Name -ne 'FosRest.Engine')
           $local = Join-Path $env:RUNNER_TEMP 'gallery-check'
           New-Item -ItemType Directory $local -Force | Out-Null
