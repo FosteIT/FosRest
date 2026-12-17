@@ -71,6 +71,25 @@ public class EmitTests
     }
 
     [Fact]
+    public void A_licensed_product_s_client_package_says_so()
+    {
+        var product = new ProductDefinition
+        {
+            Name = "X", Engine = new EngineReference("Graph", null), Sources = [], License = "MIT",
+            ProjectUri = "https://example.com/fos", Tags = ["Service Desk"],
+        };
+        var props = ProjectEmitter.DirectoryBuildProps(product, EngineReferenceMode.FromPackages("0.3.1"));
+        var client = ProjectEmitter.ClientProject(ModuleModel.Create(product, "Fos.Graph", [Config()]));
+
+        Assert.Contains("<Copyright>Copyright (c) Foste IT ApS</Copyright>", props);
+        Assert.Contains("<PackageLicenseExpression>MIT</PackageLicenseExpression>", props);
+        Assert.Contains("<PackageProjectUrl>https://example.com/fos</PackageProjectUrl>", props);
+        Assert.Contains("<PackageTags>fosrest;rest;api;client;ServiceDesk</PackageTags>", client);
+        Assert.DoesNotContain("All rights reserved", props + ProjectEmitter.Manifest(ModuleModel.Create(product, "Fos.Graph", [Config()]), "0.3.1"));
+        Assert.DoesNotContain("PackageLicenseExpression", ProjectEmitter.DirectoryBuildProps(Product, EngineReferenceMode.FromPackages("0.3.1")));
+    }
+
+    [Fact]
     public void A_release_s_manifest_has_no_prerelease_and_only_the_links_it_was_given()
     {
         var manifest = ProjectEmitter.Manifest(ModuleModel.Create(Product, "Fos.Graph", [Config()]), "0.3.1");

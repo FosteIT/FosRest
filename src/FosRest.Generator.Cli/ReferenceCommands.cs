@@ -12,10 +12,12 @@ internal static class ReferenceCommands
                                                      write reference/ beside the product from its build: each module's cmdlets
                                                      (.md, and .json for diff), the coverage report, and the README's
                                                      <!-- fosrest:reference --> part
-          fosrest diff <product.json> [--since <git rev>] [--changelog] [--set-version] [--verbose]
+          fosrest diff <product.json> [--since <git rev>] [--changelog] [--set-version] [--markdown <file>] [--github-output] [--verbose]
                                                      what changed for callers since a commit (default HEAD): reference/*.json
                                                      and api-lock.json then and now; the version bump that makes, and with
-                                                     --changelog / --set-version, CHANGELOG.md's entry and product.json's version
+                                                     --changelog / --set-version, CHANGELOG.md's entry and product.json's version;
+                                                     --markdown, a pull request's body; --github-output, title, bump and
+                                                     versions for a GitHub workflow's next steps
           fosrest diff <old reference dir> <new reference dir>   the same for two folders of reference/*.json
         """;
 
@@ -71,6 +73,26 @@ internal static class ReferenceCommands
         var zero = product.Version.StartsWith("0.", StringComparison.Ordinal) && bump != Bump.None;
         Console.WriteLine($"Bump: {bump.ToString().ToLowerInvariant()}{(zero ? " (a 0.x version takes breaking changes as minor and the rest as patch)" : "")}");
         Console.WriteLine($"Version: {product.Version}{(next == product.Version ? "" : $" -> {next}")}");
+
+        var title = UpdateReport.Title(product.Name, specs, bump, next);
+        if (options.Markdown is { } markdown)
+        {
+            // Models are compared once both sides recorded them; a first reference has nothing to compare with anyway.
+            var modelsCompared = old.Count == 0 || !now.Values.Any(m => m.Models is not null) || old.Values.Any(m => m.Models is not null);
+            var before = UpdateReport.ParseCoverage(Git(productDir, "show", $"{since}:./reference/coverage.md"));
+            var coverageFile = Path.Combine(productDir, "reference", "coverage.md");
+            var after = UpdateReport.ParseCoverage(File.Exists(coverageFile) ? File.ReadAllText(coverageFile) : null);
+            File.WriteAllText(markdown, UpdateReport.Body(product.Name, product.Version, next, bump, specs, surfaceChanges, before, after, modelsCompared));
+            Console.WriteLine($"Wrote {Path.GetFullPath(markdown)}");
+        }
+        if (options.GitHubOutput)
+        {
+            var outputs = Environment.GetEnvironmentVariable("GITHUB_OUTPUT");
+            if (string.IsNullOrEmpty(outputs)) Console.Error.WriteLine("--github-output: GITHUB_OUTPUT isn't set (not in a GitHub workflow?); nothing written.");
+            else File.AppendAllText(outputs, string.Join("\n",
+                $"bump={bump.ToString().ToLowerInvariant()}", $"previous-version={product.Version}", $"version={next}",
+                $"breaking={surfaceChanges.Count(c => c.Bump == Bump.Major)}", $"title={title}") + "\n");
+        }
         if (bump == Bump.None) return 0;
 
         if (options.Changelog)
@@ -96,7 +118,10 @@ internal static class ReferenceCommands
         if (specs.Count > 0) Console.WriteLine($"Specs: {specs.Count} changed");
         foreach (var s in verbose ? specs : specs.Take(20)) Console.WriteLine("  " + s);
         if (!verbose && specs.Count > 20) Console.WriteLine($"  ... and {specs.Count - 20} more (--verbose)");
-        Console.WriteLine($"Cmdlets: {changes.Count(c => c.Bump == Bump.Major)} breaking, {changes.Count(c => c.Bump == Bump.Minor)} new, {changes.Count(c => c.Bump == Bump.Patch)} other change(s)");
+        var cmdlets = changes.Where(c => c.Model is null).ToList();
+        var models = changes.Where(c => c.Model is not null).ToList();
+        Console.WriteLine($"Cmdlets: {cmdlets.Count(c => c.Bump == Bump.Major)} breaking, {cmdlets.Count(c => c.Bump == Bump.Minor)} new, {cmdlets.Count(c => c.Bump == Bump.Patch)} other change(s)");
+        if (models.Count > 0) Console.WriteLine($"Models: {models.Count(c => c.Bump == Bump.Major)} breaking, {models.Count(c => c.Bump == Bump.Minor)} new");
         var ordered = changes.OrderByDescending(c => c.Bump).ToList();
         foreach (var c in verbose ? ordered : ordered.Take(50)) Console.WriteLine($"  {c.Bump.ToString().ToLowerInvariant(),-5} {c.Text}");
         if (!verbose && ordered.Count > 50) Console.WriteLine($"  ... and {ordered.Count - 50} more (--verbose)");

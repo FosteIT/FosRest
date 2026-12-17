@@ -20,8 +20,15 @@ public sealed class SurfaceCmdlet
     public SortedDictionary<string, SurfaceParameter> Parameters { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 }
 
+/// <summary>One typed model of a module's client as .NET callers see it: its properties and their types.</summary>
+public sealed class SurfaceModel
+{
+    public SortedDictionary<string, string> Properties { get; set; } = new(StringComparer.Ordinal);
+}
+
 /// <summary>
-/// A built module's cmdlets and their parameters - what a caller's script depends on - as <c>reference/&lt;Module&gt;.json</c>
+/// A built module's cmdlets and their parameters - what a caller's script depends on - and its client's typed models -
+/// what a .NET caller's code depends on - as <c>reference/&lt;Module&gt;.json</c>
 /// in the product's folder. Committed with the product, so the next build is compared with it (<c>fosrest diff</c>) to
 /// tell what was added, removed or changed, and so how far the version moves.
 /// </summary>
@@ -39,10 +46,12 @@ public sealed class ModuleSurface
 
     public string Module { get; set; } = "";
     public SortedDictionary<string, SurfaceCmdlet> Cmdlets { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>The client's typed models by class name; null for a client without them (or a file written before models were recorded).</summary>
+    public SortedDictionary<string, SurfaceModel>? Models { get; set; }
 
-    public static ModuleSurface From(string module, IEnumerable<MamlHelpWriter.CmdletDoc> cmdlets)
+    public static ModuleSurface From(string module, IEnumerable<MamlHelpWriter.CmdletDoc> cmdlets, SortedDictionary<string, SurfaceModel>? models = null)
     {
-        var surface = new ModuleSurface { Module = module };
+        var surface = new ModuleSurface { Module = module, Models = models is { Count: > 0 } ? models : null };
         foreach (var c in cmdlets)
         {
             var cmdlet = new SurfaceCmdlet { Synopsis = c.Synopsis };

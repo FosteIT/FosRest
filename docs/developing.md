@@ -31,16 +31,16 @@ A generator test fails while the file is out of date.
 
 ## Working on the modules
 
-[FosRest.Modules](https://github.com/FosteIT/FosRest.Modules) builds every family through its `fosrest.ps1`. That script
-uses a FosRest checkout when it finds one, and otherwise the `FosRest.Tool` version its `.config/dotnet-tools.json`
-pins. It looks for a checkout in `$env:FOSREST_ROOT`, then a `FosRest` folder beside the repository or above it.
-`$env:FOSREST_ROOT = 'tool'` forces the pinned tool.
+Each `Fos.*` family is a repository of its own ([Fos.TOPdesk](https://github.com/FosteIT/Fos.TOPdesk), ...), and builds
+through its `fosrest.ps1`. That script uses a FosRest checkout when it finds one, and otherwise the `FosRest.Tool`
+version its `.config/dotnet-tools.json` pins. It looks for a checkout in `$env:FOSREST_ROOT`, then a `FosRest` folder
+beside the repository or above it. `$env:FOSREST_ROOT = 'tool'` forces the pinned tool.
 
-So with both repositories side by side, a generator change is in the next family build:
+So with a family checked out beside FosRest, a generator change is in its next build:
 
 ```powershell
-../FosRest.Modules/Fos.Meraki/build.ps1
-../FosRest.Modules/fosrest.ps1 test ../FosRest.Modules/Fos.Meraki/out
+../Fos.TOPdesk/build.ps1
+../Fos.TOPdesk/fosrest.ps1 test ../Fos.TOPdesk/out
 ./tools/build-all.ps1                       # every Fos.* family, one after another
 ./tools/build-all.ps1 -Only Graph,UniFi -Update
 ```
@@ -81,6 +81,9 @@ most a year; renew it before then.
 
 A version on nuget.org or the Gallery can be unlisted but never deleted or replaced. Run the build, the tests and the family builds
 before tagging.
+
+The tag is also what families call FosRest's reusable workflows at ([`family-update.yml`, `family-release.yml`](family-workflows.md)):
+a change to them reaches a family when it moves to the new tag, along with the `fosrest` tool it pins.
 
 ### Versions
 

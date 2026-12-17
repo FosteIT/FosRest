@@ -85,8 +85,8 @@ Invoke-FosMerakiRequest -Get '/api/v1/organizations/123456/inventory/devices'
 
 Answers are PowerShell objects made from the JSON. A list is written item by item, page by page.
 
-By default the objects keep the API's property names. A module built with `"propertyNames": "PascalCase"` (Meraki,
-TOPdesk, Cloudflare and UniFi in FosRest.Modules) gives them the typed models' names instead: `created_on` is
+By default the objects keep the API's property names. A module built with `"propertyNames": "PascalCase"` (Fos.TOPdesk,
+for one) gives them the typed models' names instead: `created_on` is
 `CreatedOn`. Its cmdlets declare their output types, so tab completion offers properties before anything has run:
 
 ```powershell

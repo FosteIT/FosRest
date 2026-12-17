@@ -149,7 +149,7 @@ Writes `reference/` beside the product file from the build in `out/` (or `--out`
 | File | What |
 |---|---|
 | `reference/<Module>.md` | Each cmdlet's synopsis, syntax per parameter set, and parameters. |
-| `reference/<Module>.json` | The same cmdlets as `diff` reads them: each parameter's type, its sets and whether it is mandatory there, its valid values. |
+| `reference/<Module>.json` | The same cmdlets as `diff` reads them: each parameter's type, its sets and whether it is mandatory there, its valid values. And the client's models (the classes in its `*.Models` namespace) with their properties' types. |
 | `reference/coverage.md` | The build's `coverage.md`: every API operation and the cmdlet that sends it. |
 
 A module no longer built has its files removed (not with `--only`). The README beside the product gets a table of the
@@ -177,9 +177,12 @@ Compares `reference/*.json` and `api-lock.json` in the working tree with the sam
 
 | Bump | When |
 |---|---|
-| Major | A module, cmdlet or parameter removed; a parameter's type changed; a parameter mandatory where it wasn't; a parameter set or a valid value gone. A script that worked may break. |
-| Minor | A module, cmdlet, parameter or valid value added; a parameter no longer mandatory. |
+| Major | A module, cmdlet or parameter removed; a parameter's type changed; a parameter mandatory where it wasn't; a parameter set or a valid value gone. A model or a model's property removed, or a property's type changed. A script or program that worked may break. |
+| Minor | A module, cmdlet, parameter or valid value added; a parameter no longer mandatory. A model or a property added. |
 | Patch | Only a synopsis or a spec changed. |
+
+Models are compared only when both sides have them in `reference/`: a reference written before 0.3.1 has none, and the
+first `docs` after it records them without counting them as new.
 
 Before 1.0.0 a breaking change moves the minor version and anything else the patch version (`0.1.0` -> `0.2.0` or
 `0.1.1`). A prerelease counts up its last number (`0.3.0-preview.1` -> `0.3.0-preview.2`). `--set-version` writes the
@@ -200,6 +203,15 @@ New:
 
 - New: Get-FosTOPdeskReservationNote
 ```
+
+For a pull request or a workflow:
+
+| Option | Writes |
+|---|---|
+| `--markdown <file>` | A report for a pull request's body: the specs and their versions, what changed (breaking, new, changed; cmdlets and models), and the coverage before and after with any new operation that has no cmdlet. |
+| `--github-output` | `bump`, `previous-version`, `version`, `breaking` (a count) and `title` (a pull request title) to the file in `$GITHUB_OUTPUT`. |
+
+Both are written even when nothing changed for callers. [A family's workflows](family-workflows.md) use them.
 
 ## Exit codes
 

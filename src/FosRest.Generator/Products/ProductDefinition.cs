@@ -8,7 +8,7 @@ namespace FosRest.Generator.Products;
 
 /// <summary>
 /// A family of generated modules - one API, or one vendor's several - as declarative JSON: where its specs come from,
-/// its engine, and how resources become modules and nouns. What a FosRest.Modules build.ps1 used to spell out in script.
+/// its engine, and how resources become modules and nouns. What a family's build script used to spell out.
 /// </summary>
 public sealed class ProductDefinition
 {
@@ -25,6 +25,8 @@ public sealed class ProductDefinition
     public string? ProjectUri { get; init; }
     /// <summary>The modules' license, in their manifests.</summary>
     public string? LicenseUri { get; init; }
+    /// <summary>The license as an SPDX expression (<c>MIT</c>): the client packages' license.</summary>
+    public string? License { get; init; }
     /// <summary>The modules' release notes in their manifests: text, or a link; <c>{version}</c> is the product's version.</summary>
     public string? ReleaseNotes { get; init; }
     /// <summary>Gallery tags beside <c>FosRest</c>, <c>REST</c>, <c>API</c>, <c>PSEdition_Core</c> and the family's name.</summary>

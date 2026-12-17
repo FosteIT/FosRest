@@ -224,3 +224,116 @@ public class ReferenceTests : IDisposable
         Assert.False(ReferenceWriter.UpdateReadme(plain, [("Fos.X", 12)], "reference", null, null));
     }
 }
+
+/// <summary>The client's typed models in the reference and in <c>fosrest diff</c>, and the update's pull request.</summary>
+public class ModelAndUpdateReportTests
+{
+    [Fact]
+    public void A_client_s_models_are_read_with_their_properties_types()
+    {
+        var models = ModelReader.ReadAssembly(typeof(ModelAndUpdateReportTests).Assembly.Location);
+
+        var widget = models["SampleWidget"].Properties;
+        Assert.Equal("String", widget["Name"]);
+        Assert.Equal("Int32?", widget["Count"]);
+        Assert.Equal("List<SamplePart>", widget["Parts"]);
+        Assert.Equal("Dictionary<String, JsonElement>", widget["AdditionalProperties"]);
+        Assert.Equal("DateTimeOffset?[]", widget["Dates"]);
+        Assert.DoesNotContain("Hidden", widget.Keys);
+        Assert.DoesNotContain("ReferenceTests", models.Keys);
+    }
+
+    private static Dictionary<string, ModuleSurface> Surface(SortedDictionary<string, SurfaceModel>? models) =>
+        new() { ["Fos.X"] = new ModuleSurface { Module = "Fos.X", Models = models } };
+
+    private static SortedDictionary<string, SurfaceModel> Models(params (string Model, (string Name, string Type)[] Properties)[] models)
+    {
+        var result = new SortedDictionary<string, SurfaceModel>(StringComparer.Ordinal);
+        foreach (var (model, properties) in models)
+        {
+            var m = new SurfaceModel();
+            foreach (var (name, type) in properties) m.Properties[name] = type;
+            result[model] = m;
+        }
+        return result;
+    }
+
+    [Fact]
+    public void A_removed_model_or_property_or_a_new_type_breaks_and_additions_are_new()
+    {
+        var old = Surface(Models(("Incident", [("Id", "String"), ("Count", "Int32?")]), ("Caller", [("Name", "String")])));
+
+        var changes = SurfaceDiff.Compare(old, Surface(Models(("Incident", [("Id", "String"), ("Count", "Int64?"), ("Status", "String")]), ("Branch", []))));
+
+        Assert.All(changes, c => Assert.NotNull(c.Model));
+        Assert.Equal(
+            ["major Model Caller removed", "major Model Incident: Count is now <Int64?>, was <Int32?>", "minor Model Incident: new property Status <String>", "minor New model Branch"],
+            changes.Select(c => $"{c.Bump.ToString().ToLowerInvariant()} {c.Text}").Order(StringComparer.Ordinal));
+        Assert.Equal("major Model Incident: property Count removed",
+            SurfaceDiff.Compare(old, Surface(Models(("Incident", [("Id", "String")]), ("Caller", [("Name", "String")])))).Select(c => $"{c.Bump.ToString().ToLowerInvariant()} {c.Text}").Single());
+    }
+
+    [Fact]
+    public void Models_aren_t_compared_with_a_reference_that_had_none()
+    {
+        Assert.Empty(SurfaceDiff.Compare(Surface(null), Surface(Models(("Incident", [("Id", "String")])))));
+        Assert.Null(ModuleSurface.Parse("{ \"module\": \"Fos.X\", \"cmdlets\": {} }").Models);
+    }
+
+    private const string Coverage = """
+        # Operations and their cmdlets
+
+        3 of 5 operations have a cmdlet. Statuses: ...
+
+        ## incident.yaml
+
+        | Method | Path | Status | Cmdlet | Why |
+        |---|---|---|---|---|
+        | GET | `/incidents` | Covered | Get-FosXIncident |  |
+        | POST | `/incidents/upload` | Missing |  | the spec doesn't name the parts \| or the file |
+        | GET | `/old` | Missing |  | no 2xx answer |
+        """;
+
+    [Fact]
+    public void Coverage_is_read_back_with_the_operations_that_have_no_cmdlet()
+    {
+        var coverage = UpdateReport.ParseCoverage(Coverage)!;
+
+        Assert.Equal((3, 5), (coverage.Sent, coverage.Total));
+        Assert.Equal(2, coverage.Missing.Count);
+        Assert.Equal(new UpdateReport.CoverageRow("incident.yaml", "POST", "/incidents/upload", "the spec doesn't name the parts | or the file"), coverage.Missing[0]);
+        Assert.Null(UpdateReport.ParseCoverage("# Not coverage"));
+    }
+
+    [Fact]
+    public void The_title_names_up_to_three_specs_and_where_the_version_goes()
+    {
+        Assert.Equal("TOPdesk API update: change 1.42.0 -> 1.43.0, visitors added (minor, 0.2.0)",
+            UpdateReport.Title("TOPdesk", [new("api-docs/specs/change.yaml", "changed", "1.42.0", "1.43.0"), new("api-docs/specs/visitors.json", "added", null, "1.0")], Bump.Minor, "0.2.0"));
+        var four = Enumerable.Range(1, 4).Select(i => new SpecChange($"s{i}.yaml", "changed", "1", "1")).ToList();
+        Assert.Equal("Graph API update: 4 API specs (patch, 1.0.1)", UpdateReport.Title("Graph", four, Bump.Patch, "1.0.1"));
+    }
+
+    [Fact]
+    public void The_body_puts_breaking_changes_first_and_new_operations_without_a_cmdlet_last()
+    {
+        IReadOnlyList<SurfaceChange> changes =
+        [
+            new(Bump.Minor, "Fos.X", "Get-FosXVisitor", "New: Get-FosXVisitor"),
+            new(Bump.Major, "Fos.X", null, "Model Caller removed", "Caller"),
+            new(Bump.Major, "Fos.X", "Get-FosXIncident", "Get-FosXIncident: parameter -Old removed"),
+        ];
+        var before = UpdateReport.ParseCoverage(Coverage.Replace("| GET | `/old` | Missing |  | no 2xx answer |", ""));
+        var after = UpdateReport.ParseCoverage(Coverage);
+
+        var body = UpdateReport.Body("X", "0.1.0", "0.2.0", Bump.Major, [new("incident.yaml", "changed", "1.0", "1.1")], changes, before, after, modelsCompared: true);
+
+        Assert.StartsWith("X's API specs changed. Built and tested again, this moves the version from **0.1.0** to **0.2.0** (major): **2 breaking change(s)**", body);
+        Assert.Contains("| `incident.yaml` | changed | 1.0 | 1.1 |", body);
+        Assert.Contains("### Breaking (1 cmdlet, 1 model)\n\n- Get-FosXIncident: parameter -Old removed\n- Model Caller removed\n", body);
+        Assert.True(body.IndexOf("### Breaking", StringComparison.Ordinal) < body.IndexOf("### New", StringComparison.Ordinal));
+        Assert.Contains("3 of 5 operations have a cmdlet (was 3 of 5).", body);
+        Assert.Contains("New operations without a cmdlet:\n\n- `GET /old` (incident.yaml): no 2xx answer\n", body);
+        Assert.DoesNotContain("/incidents/upload", body[body.IndexOf("New operations", StringComparison.Ordinal)..]);
+    }
+}

@@ -4,7 +4,7 @@
     artifacts/build-log.txt.
 .DESCRIPTION
     A family is a Fos.* folder with a product.json and a build.ps1: in the folder that holds this checkout
-    (C:\Dev\Fos.Meraki beside C:\Dev\FosRest), or one level further down (C:\Dev\FosRest.Modules\Fos.Meraki). -Path
+    (C:\Dev\Fos.Meraki beside C:\Dev\FosRest), or one level further down (C:\Dev\Families\Fos.Meraki). -Path
     names other folders to look in.
 
     One after another, not in parallel: each family's build.ps1 builds the fosrest tool first, and two of those at once

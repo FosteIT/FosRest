@@ -1,0 +1,198 @@
+# A family's API update, called from the family's repository on a schedule (docs/family-workflows.md):
+#
+#   jobs:
+#     update:
+#       uses: FosteIT/FosRest/.github/workflows/family-update.yml@v0.3.1
+#       with:
+#         fetch: ./Get-TOPdeskApis.ps1 -Force
+#         tests: ./tests/Test-FosTOPdeskWrites.ps1
+#
+# It fetches the newest API specs and compares them with api-lock.json. Nothing changed: it stops there. Something did:
+# it builds, runs fosrest test and the family's own tests, writes api-lock.json, reference/, the README's table,
+# CHANGELOG.md and the next version, and opens a pull request with what changed for callers - or updates the one it
+# opened before, so there is one at a time, rebuilt from the default branch on every run. A build or test that fails
+# still opens it, as a draft that says so, and fails the run.
+#
+# The caller grants contents: write and pull-requests: write, and the repository lets GitHub Actions create pull
+# requests (Settings, Actions, General).
+name: Family API update
+
+on:
+  workflow_call:
+    inputs:
+      product:
+        description: The product file.
+        type: string
+        default: product.json
+      fetch:
+        description: >-
+          A PowerShell command that downloads the newest specs, for a product whose specs fosrest can't download itself
+          (./Get-TOPdeskApis.ps1 -Force). Empty: fosrest specs --update.
+        type: string
+        default: ''
+      tests:
+        description: A PowerShell command with the family's own tests, run after fosrest test (fake servers only).
+        type: string
+        default: ''
+      branch:
+        description: The pull request's branch.
+        type: string
+        default: api-update
+    outputs:
+      changed:
+        description: Whether a spec changed.
+        value: ${{ jobs.update.outputs.changed }}
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
+    env:
+      PRODUCT: ${{ inputs.product }}
+      BRANCH: ${{ inputs.branch }}
+      GH_TOKEN: ${{ github.token }}
+      DOTNET_NOLOGO: 'true'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      # The modules want PowerShell 7.6, whatever the runner has; the steps after this one run in it.
+      - name: PowerShell 7.6 and the fosrest tool
+        shell: pwsh
+        run: |
+          dotnet tool install --global PowerShell --version '7.6.*'
+          Join-Path $HOME '.dotnet/tools' >> $env:GITHUB_PATH
+          dotnet tool restore
+
+      - name: Fetch the specs
+        if: inputs.fetch != ''
+        shell: pwsh
+        run: ${{ inputs.fetch }}
+
+      # Exit 6: a spec changed (or there is no api-lock.json yet).
+      - name: Compare with api-lock.json
+        id: check
+        shell: pwsh
+        run: |
+          $arguments = @('specs', $env:PRODUCT, '--check')
+          if (-not '${{ inputs.fetch }}') { $arguments += '--update' }
+          dotnet tool run fosrest @arguments
+          switch ($LASTEXITCODE) {
+              0 { 'changed=false' >> $env:GITHUB_OUTPUT }
+              6 { 'changed=true' >> $env:GITHUB_OUTPUT }
+              default { exit $LASTEXITCODE }
+          }
+          exit 0
+
+      - name: Build
+        id: build
+        if: steps.check.outputs.changed == 'true'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          dotnet tool run fosrest build $env:PRODUCT --clean 2>&1 | Tee-Object (Join-Path $env:RUNNER_TEMP 'build.log')
+          exit $LASTEXITCODE
+
+      - name: fosrest test
+        id: test
+        if: steps.check.outputs.changed == 'true' && steps.build.outcome == 'success'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $out = Join-Path (Split-Path $env:PRODUCT) 'out'
+          dotnet tool run fosrest test $out 2>&1 | Tee-Object (Join-Path $env:RUNNER_TEMP 'test.log')
+          exit $LASTEXITCODE
+
+      - name: The family's tests
+        id: family-tests
+        if: steps.check.outputs.changed == 'true' && steps.build.outcome == 'success' && inputs.tests != ''
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $global:LASTEXITCODE = 0
+          & { ${{ inputs.tests }} } *>&1 | Tee-Object (Join-Path $env:RUNNER_TEMP 'family-tests.log')
+          exit $LASTEXITCODE
+
+      # api-lock.json always; reference/ and the README only from a build that worked. Then diff against the default
+      # branch: the changelog entry, the next version, and the pull request's title and body.
+      - name: Record what changed
+        id: diff
+        if: steps.check.outputs.changed == 'true'
+        shell: pwsh
+        run: |
+          dotnet tool run fosrest specs $env:PRODUCT
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ('${{ steps.build.outcome }}' -eq 'success') {
+              dotnet tool run fosrest docs $env:PRODUCT
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          dotnet tool run fosrest diff $env:PRODUCT --changelog --set-version --github-output --markdown (Join-Path $env:RUNNER_TEMP 'body.md')
+          exit $LASTEXITCODE
+
+      - name: Pull request
+        if: steps.check.outputs.changed == 'true'
+        shell: pwsh
+        run: |
+          $outcomes = [ordered]@{
+              'Build' = '${{ steps.build.outcome }}'
+              'fosrest test (every cmdlet, fake API)' = '${{ steps.test.outcome }}'
+              "The family's tests (fake servers)" = '${{ steps.family-tests.outcome }}'
+          }
+          $failed = @($outcomes.Values | Where-Object { $_ -eq 'failure' }).Count -gt 0
+          $body = Get-Content (Join-Path $env:RUNNER_TEMP 'body.md') -Raw
+          $body += "### Tests`n`n| | |`n|---|---|`n"
+          foreach ($step in $outcomes.GetEnumerator()) { $body += "| $($step.Key) | $(if ($step.Value) { $step.Value } else { 'not run' }) |`n" }
+          foreach ($log in 'build', 'test', 'family-tests') {
+              $file = Join-Path $env:RUNNER_TEMP "$log.log"
+              if ($failed -and (Test-Path $file)) {
+                  $tail = (Get-Content $file -Tail 40) -join "`n"
+                  $body += "`n<details><summary>${log}: the last lines</summary>`n`n``````text`n$tail`n```````n</details>`n"
+              }
+          }
+          $body += "`n[The run]($env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID) made this pull request. Merging it releases ${{ steps.diff.outputs.version }}."
+          $bodyFile = Join-Path $env:RUNNER_TEMP 'pr-body.md'
+          Set-Content $bodyFile $body
+          $title = '${{ steps.diff.outputs.title }}'
+          if ($failed) { $title += ' - build or tests failed' }
+
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git checkout -B $env:BRANCH
+          git add -A
+          git commit -q -m $title
+          # The same as the open pull request already has: leave it alone.
+          git fetch -q origin $env:BRANCH 2>$null
+          if ($LASTEXITCODE -eq 0 -and -not (git diff --name-only HEAD "origin/$env:BRANCH")) {
+              Write-Host 'The pull request has these changes already.'
+          }
+          else {
+              git push -q --force origin $env:BRANCH
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          $global:LASTEXITCODE = 0
+
+          gh label create api-update --color 0E8A16 --description 'The API specs changed' --force | Out-Null
+          $labels = @('api-update')
+          if ([int]'${{ steps.diff.outputs.breaking }}' -gt 0) {
+              gh label create breaking --color B60205 --description 'Scripts or code may stop working' --force | Out-Null
+              $labels += 'breaking'
+          }
+          $number = gh pr list --head $env:BRANCH --state open --json number --jq '.[0].number'
+          if ($number) {
+              gh pr edit $number --title $title --body-file $bodyFile --add-label ($labels -join ',')
+              # A draft while something fails, ready for review once it all passes.
+              if ($failed) { gh pr ready $number --undo 2>$null } else { gh pr ready $number 2>$null }
+              Write-Host "Updated pull request #$number."
+          }
+          else {
+              $draft = @(if ($failed) { '--draft' })
+              gh pr create --base '${{ github.event.repository.default_branch }}' --head $env:BRANCH --title $title --body-file $bodyFile --label ($labels -join ',') @draft
+          }
+          $global:LASTEXITCODE = 0
+          if ($failed) { Write-Error 'The build or a test failed: the pull request is a draft that says which.' }

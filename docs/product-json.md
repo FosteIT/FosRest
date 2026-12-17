@@ -4,10 +4,9 @@ A product is one family of generated modules: one API, or one vendor's several. 
 the engine they run on, and how resources become modules and cmdlets.
 
 The file is JSON with comments and trailing commas allowed. Property names are case-insensitive and enum values are
-strings. Relative paths are relative to the file. Real examples are in
-[FosRest.Modules](https://github.com/FosteIT/FosRest.Modules): `Fos.Meraki/product.json` is a small one,
-`Fos.TOPdesk/product.json` uses most source options, and `Fos.Forti/product.json` has JSON-RPC engines and several sign-in
-methods.
+strings. Relative paths are relative to the file. [`samples/Widgets/product.json`](../samples/Widgets/product.json)
+is a small one, and [Fos.TOPdesk's](https://github.com/FosteIT/Fos.TOPdesk/blob/main/product.json) uses most source
+options.
 
 ```jsonc
 {
@@ -34,6 +33,7 @@ methods.
 | `companyName` | `Foste IT ApS` | Module and package company, and the copyright holder. |
 | `projectUri` | | The modules' project page, in their manifests: what the PowerShell Gallery links to. |
 | `licenseUri` | | The modules' license, in their manifests. |
+| `license` | | The license as an SPDX expression (`MIT`): the client packages' license on nuget.org. |
 | `releaseNotes` | | The modules' release notes, in their manifests: text or a link. `{version}` is the version: `https://github.com/me/Fos.X/releases/tag/v{version}`. |
 | `tags` | `[]` | Gallery tags beside `FosRest`, `REST`, `API`, `PSEdition_Core` and the family's name. Spaces are dropped. |
 | `propertyNames` | `Api` | The names on the cmdlets' output objects. `Api`: as the API sends them. `PascalCase`: the typed models' names (`created_on` is `CreatedOn`), each model a class of the module, so tab completion knows every property before anything runs. Needs `models` on the source. Objects sent back (`-Body`, hashtable parameters) go under the API's names again. |

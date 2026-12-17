@@ -145,5 +145,5 @@ A request goes through these steps:
 | `src/FosRest.Generator` | Specs (`Specs/`), drafting (`Drafting/`, `Products/`), configs (`Model/`), emitting C# (`Emit/`), help (`Help/`), the Azure catalog (`Azure/`) |
 | `src/FosRest.Generator.Cli` | The `fosrest` command, and the scripts `test` and `install` run (`scripts/`) |
 | `tests/` | A test project per library |
-| `tools/build-all.ps1` | Builds every `Fos.*` family in a FosRest.Modules checkout |
+| `tools/build-all.ps1` | Builds every `Fos.*` family checked out beside FosRest |
 | `tools/Update-EngineHelp.ps1` | Rewrites the `FosRest.Engine` module's help file |

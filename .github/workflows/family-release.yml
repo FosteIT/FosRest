@@ -1,0 +1,199 @@
+# A family's release, called from the family's repository when its product.json changes on the default branch - an
+# API update merged - or by hand (docs/family-workflows.md):
+#
+#   jobs:
+#     build:
+#       uses: FosteIT/FosRest/.github/workflows/family-release.yml@v0.3.1
+#       with:
+#         fetch: ./Get-TOPdeskApis.ps1 -Force
+#         tests: ./tests/Test-FosTOPdeskWrites.ps1
+#       secrets:
+#         psgallery-api-key: ${{ secrets.FOSTEIT_PSGALLERY_APIKEY }}
+#     publish:   # nuget.org and the GitHub release, in the family's own workflow (below)
+#
+# The version is product.json's. A push releases only when it changed the version (an edit to the rest of product.json
+# doesn't); a version with a v<version> tag already is released, and nothing happens. Otherwise it
+# fetches the specs, which must still be the ones api-lock.json lists - what the merged pull request showed - builds,
+# packs, runs fosrest test and the family's tests, checks reference/ is the build's, and publishes each module to the
+# PowerShell Gallery (a version there already is skipped, so a run can be repeated). The client packages and the
+# CHANGELOG entry go to the caller as the artifact "release", for nuget.org - by trusted publishing, whose policy names
+# the family's repository and workflow file - and the GitHub release, which tags the version last.
+name: Family release
+
+on:
+  workflow_call:
+    inputs:
+      product:
+        description: The product file.
+        type: string
+        default: product.json
+      fetch:
+        description: A PowerShell command that downloads the specs (./Get-TOPdeskApis.ps1 -Force). Empty - fosrest specs --update.
+        type: string
+        default: ''
+      tests:
+        description: A PowerShell command with the family's own tests (fake servers only).
+        type: string
+        default: ''
+    secrets:
+      psgallery-api-key:
+        description: A PowerShell Gallery API key that can push the family's modules.
+        required: true
+    outputs:
+      version:
+        description: The version released, or empty when it was released already.
+        value: ${{ jobs.build.outputs.version }}
+      prerelease:
+        description: Whether the version is a prerelease (has a -).
+        value: ${{ jobs.build.outputs.prerelease }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    env:
+      PRODUCT: ${{ inputs.product }}
+      DOTNET_NOLOGO: 'true'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          function Get-ProductVersion([string]$text) {
+              $match = [regex]::Match($text, '(?m)^[ \t]{0,2}"version"\s*:\s*"([^"]+)"')
+              if ($match.Success) { $match.Groups[1].Value } else { '0.1.0' }
+          }
+          $version = Get-ProductVersion (Get-Content $env:PRODUCT -Raw)
+          # A push: only a new version releases. By hand (workflow_dispatch): whatever version isn't released yet.
+          $before = '${{ github.event.before }}'
+          if ('${{ github.event_name }}' -eq 'push' -and $before -and $before -notmatch '^0+$') {
+              git fetch -q --depth=1 origin $before
+              $was = Get-ProductVersion ((git show "${before}:$($env:PRODUCT -replace '\\', '/')") -join "`n")
+              if ($was -eq $version) {
+                  Write-Host "The push didn't change the version ($version): nothing to release."
+                  return
+              }
+          }
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { throw "product.json's version '$version' isn't <major>.<minor>.<patch>[-prerelease]." }
+          if (git ls-remote --tags origin "refs/tags/v$version") {
+              Write-Host "v$version is released already: nothing to do."
+              return
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "prerelease=$(if ($version -like '*-*') { 'true' } else { 'false' })" >> $env:GITHUB_OUTPUT
+          Write-Host "Releasing $version."
+
+      - uses: actions/setup-dotnet@v6
+        if: steps.version.outputs.version != ''
+        with:
+          dotnet-version: 10.0.x
+
+      - name: PowerShell 7.6 and the fosrest tool
+        if: steps.version.outputs.version != ''
+        shell: pwsh
+        run: |
+          dotnet tool install --global PowerShell --version '7.6.*'
+          Join-Path $HOME '.dotnet/tools' >> $env:GITHUB_PATH
+          dotnet tool restore
+
+      - name: Fetch the specs
+        if: steps.version.outputs.version != '' && inputs.fetch != ''
+        shell: pwsh
+        run: ${{ inputs.fetch }}
+
+      # What was reviewed is what is released: the specs api-lock.json lists, or nothing.
+      - name: The specs are the locked ones
+        if: steps.version.outputs.version != ''
+        shell: pwsh
+        run: |
+          $arguments = @('specs', $env:PRODUCT, '--check')
+          if (-not '${{ inputs.fetch }}') { $arguments += '--update' }
+          dotnet tool run fosrest @arguments
+          if ($LASTEXITCODE -eq 6) { throw 'The specs changed since api-lock.json was written: the next API update takes that change, and its merge releases.' }
+          exit $LASTEXITCODE
+
+      - name: Build and pack
+        if: steps.version.outputs.version != ''
+        shell: pwsh
+        run: |
+          dotnet tool run fosrest build $env:PRODUCT --clean --pack
+          exit $LASTEXITCODE
+
+      - name: fosrest test
+        if: steps.version.outputs.version != ''
+        shell: pwsh
+        run: |
+          dotnet tool run fosrest test (Join-Path (Split-Path $env:PRODUCT) 'out')
+          exit $LASTEXITCODE
+
+      - name: The family's tests
+        if: steps.version.outputs.version != '' && inputs.tests != ''
+        shell: pwsh
+        run: |
+          $global:LASTEXITCODE = 0
+          ${{ inputs.tests }}
+          exit $LASTEXITCODE
+
+      - name: reference/ is the build's
+        if: steps.version.outputs.version != ''
+        shell: pwsh
+        run: |
+          dotnet tool run fosrest docs $env:PRODUCT
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $changed = git status --porcelain -- (Join-Path (Split-Path $env:PRODUCT) 'reference')
+          if ($changed) { throw "reference/ doesn't match this build:`n$($changed -join "`n")" }
+
+      # Each module as the Gallery takes it, checked against a folder repository first (FosRest.Engine beside it, for the
+      # dependency), then published unless that version is there.
+      - name: PowerShell Gallery
+        if: steps.version.outputs.version != ''
+        shell: pwsh
+        env:
+          PSGALLERY_API_KEY: ${{ secrets.psgallery-api-key }}
+        run: |
+          if (-not $env:PSGALLERY_API_KEY) { throw 'No PowerShell Gallery API key: pass the psgallery-api-key secret.' }
+          $modulesDir = Join-Path (Split-Path $env:PRODUCT) 'out/modules'
+          $modules = @(Get-ChildItem $modulesDir -Directory | Where-Object Name -ne 'FosRest.Engine')
+          $local = Join-Path $env:RUNNER_TEMP 'gallery-check'
+          New-Item -ItemType Directory $local -Force | Out-Null
+          Register-PSResourceRepository -Name FamilyCheck -Uri $local -Trusted
+          Publish-PSResource -Path (Join-Path $modulesDir 'FosRest.Engine') -Repository FamilyCheck
+          foreach ($module in $modules) { Publish-PSResource -Path $module.FullName -Repository FamilyCheck }
+          Unregister-PSResourceRepository -Name FamilyCheck
+          foreach ($module in $modules) {
+              $manifest = Import-PowerShellDataFile (Join-Path $module.FullName "$($module.Name).psd1")
+              $version = $manifest.ModuleVersion + $(if ($manifest.PrivateData.PSData.Prerelease) { "-$($manifest.PrivateData.PSData.Prerelease)" })
+              if (Find-PSResource -Name $module.Name -Version $version -Prerelease -Repository PSGallery -ErrorAction SilentlyContinue) {
+                  Write-Host "$($module.Name) $version is on the PowerShell Gallery already."
+                  continue
+              }
+              Publish-PSResource -Path $module.FullName -Repository PSGallery -ApiKey $env:PSGALLERY_API_KEY
+              Write-Host "Published $($module.Name) $version to the PowerShell Gallery."
+          }
+
+      # The CHANGELOG entry for the version, for the GitHub release.
+      - name: Release notes
+        if: steps.version.outputs.version != ''
+        shell: pwsh
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $release = Join-Path $env:RUNNER_TEMP 'release'
+          New-Item -ItemType Directory (Join-Path $release 'packages') -Force | Out-Null
+          Copy-Item (Join-Path (Split-Path $env:PRODUCT) 'out/packages/*.nupkg') (Join-Path $release 'packages')
+          $changelog = Join-Path (Split-Path $env:PRODUCT) 'CHANGELOG.md'
+          $notes = if (Test-Path $changelog) {
+              $match = [regex]::Match((Get-Content $changelog -Raw), "(?ms)^## $([regex]::Escape($version))\b[^\n]*\n(.*?)(?=^## |\z)")
+              if ($match.Success) { $match.Groups[1].Value.Trim() }
+          }
+          if (-not $notes) { $notes = "Version $version." }
+          Set-Content (Join-Path $release 'notes.md') $notes
+
+      - uses: actions/upload-artifact@v4
+        if: steps.version.outputs.version != ''
+        with:
+          name: release
+          path: ${{ runner.temp }}/release

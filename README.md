@@ -13,8 +13,8 @@ Swagger), drafts a resource per collection, and builds:
 Neither has code of its own for the API. Everything it knows comes from an engine definition, which `FosRest.Engine` runs:
 sessions and sign-in, paging, errors, retries.
 
-The modules built with it (Microsoft Graph, Azure, Fortinet, TOPdesk, UniFi, Meraki, Cloudflare, Business Central) are in
-[FosRest.Modules](https://github.com/FosteIT/FosRest.Modules).
+The modules built with it are the `Fos.*` families, a repository each: [Fos.TOPdesk](https://github.com/FosteIT/Fos.TOPdesk)
+is one. A family's repository holds its `product.json`, its build and tests, and its reference docs.
 
 ## Packages
 
@@ -73,6 +73,7 @@ A minimal `product.json`:
 - [Using a generated .NET client](docs/dotnet.md): the client, typed models, dependency injection
 - [Signing in](docs/authentication.md): the auth schemes, what each Connect takes, remembered sign-ins
 - [How it works](docs/how-it-works.md): drafting, resource configs, generation, the engine
+- [A family's update and release workflows](docs/family-workflows.md): a pull request when an API changes, a release when it's merged
 - [Developing FosRest](docs/developing.md): building, testing and releasing this repository
 - [Comparison with the PowerShell generator](docs/comparison.md): how the C# rebuild was checked against the original
 

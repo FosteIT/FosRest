@@ -7,8 +7,8 @@ namespace FosRest.Generator.Reference;
 /// <summary>How far a change moves the version: a script that worked may break (Major), can do more (Minor), or neither (Patch).</summary>
 public enum Bump { None, Patch, Minor, Major }
 
-/// <summary>One difference between two builds' cmdlets.</summary>
-public sealed record SurfaceChange(Bump Bump, string Module, string? Cmdlet, string Text);
+/// <summary>One difference between two builds' cmdlets, or (<see cref="Model"/> set) their clients' typed models.</summary>
+public sealed record SurfaceChange(Bump Bump, string Module, string? Cmdlet, string Text, string? Model = null);
 
 /// <summary>
 /// <c>fosrest diff</c>: what changed for callers between two builds' <see cref="ModuleSurface"/>s, how far that moves the
@@ -18,7 +18,9 @@ public static partial class SurfaceDiff
 {
     /// <summary>
     /// Major: a module, cmdlet or parameter removed, a parameter's type changed, a parameter mandatory where it wasn't, a
-    /// parameter set or valid value gone. Minor: something added, or no longer mandatory. Patch: a synopsis changed.
+    /// parameter set or valid value gone; a model or a model's property removed, or a property's type changed. Minor:
+    /// something added, or no longer mandatory. Patch: a synopsis changed. Models are compared only when both builds
+    /// recorded them.
     /// </summary>
     public static List<SurfaceChange> Compare(IReadOnlyDictionary<string, ModuleSurface> old, IReadOnlyDictionary<string, ModuleSurface> now)
     {
@@ -41,8 +43,28 @@ public static partial class SurfaceDiff
                 changes.AddRange(Parameters(module, name, was, isNow));
                 if (was.Synopsis != isNow.Synopsis) changes.Add(new(Bump.Patch, module, name, $"{name}: synopsis now \"{isNow.Synopsis}\""));
             }
+            if (before.Models is { } oldModels && after.Models is { } newModels) changes.AddRange(Models(module, oldModels, newModels));
         }
         return changes;
+    }
+
+    private static IEnumerable<SurfaceChange> Models(string module, SortedDictionary<string, SurfaceModel> before, SortedDictionary<string, SurfaceModel> after)
+    {
+        foreach (var name in before.Keys.Union(after.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal))
+        {
+            var was = before.GetValueOrDefault(name);
+            var isNow = after.GetValueOrDefault(name);
+            if (was is null) { yield return new(Bump.Minor, module, null, $"New model {name}", name); continue; }
+            if (isNow is null) { yield return new(Bump.Major, module, null, $"Model {name} removed", name); continue; }
+            foreach (var property in was.Properties.Keys.Union(isNow.Properties.Keys, StringComparer.Ordinal).Order(StringComparer.Ordinal))
+            {
+                var oldType = was.Properties.GetValueOrDefault(property);
+                var newType = isNow.Properties.GetValueOrDefault(property);
+                if (oldType is null) yield return new(Bump.Minor, module, null, $"Model {name}: new property {property} <{newType}>", name);
+                else if (newType is null) yield return new(Bump.Major, module, null, $"Model {name}: property {property} removed", name);
+                else if (oldType != newType) yield return new(Bump.Major, module, null, $"Model {name}: {property} is now <{newType}>, was <{oldType}>", name);
+            }
+        }
     }
 
     private static IEnumerable<SurfaceChange> Parameters(string module, string cmdlet, SurfaceCmdlet was, SurfaceCmdlet isNow)

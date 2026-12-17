@@ -294,6 +294,8 @@ internal sealed class CliOptions
     public string? Since { get; private set; }
     public bool Changelog { get; private set; }
     public bool SetVersion { get; private set; }
+    public string? Markdown { get; private set; }
+    public bool GitHubOutput { get; private set; }
     public bool Verbose { get; private set; }
     public DuplicateNounRule? DuplicateNouns { get; private set; }
     public bool KeepDuplicates { get; private set; }
@@ -332,6 +334,8 @@ internal sealed class CliOptions
                 case "--since": o.Since = Next("--since"); break;
                 case "--changelog": o.Changelog = true; break;
                 case "--set-version": o.SetVersion = true; break;
+                case "--markdown": o.Markdown = Next("--markdown"); break;
+                case "--github-output": o.GitHubOutput = true; break;
                 case "--verbose": o.Verbose = true; break;
                 case "--duplicate-nouns": o.DuplicateNouns = Enum.Parse<DuplicateNounRule>(Next("--duplicate-nouns"), ignoreCase: true); break;
                 default: throw new ArgumentException($"Unknown option '{e.Current}'.");

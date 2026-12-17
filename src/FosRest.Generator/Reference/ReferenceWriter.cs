@@ -21,9 +21,12 @@ public static partial class ReferenceWriter
     public const string Begin = "<!-- fosrest:reference -->";
     public const string End = "<!-- /fosrest:reference -->";
 
-    public sealed record ModuleDocs(string Module, IReadOnlyList<MamlHelpWriter.CmdletDoc> Cmdlets);
+    public sealed record ModuleDocs(string Module, IReadOnlyList<MamlHelpWriter.CmdletDoc> Cmdlets, SortedDictionary<string, SurfaceModel>? Models = null);
 
-    /// <summary>Every module of a build (<paramref name="buildDir"/>/modules) with cmdlets of its own, read from its PowerShell assembly.</summary>
+    /// <summary>
+    /// Every module of a build (<paramref name="buildDir"/>/modules) with cmdlets of its own, read from its PowerShell
+    /// assembly, and its client's typed models.
+    /// </summary>
     public static List<ModuleDocs> ReadBuild(string buildDir, IReadOnlyCollection<string>? only = null)
     {
         var modulesDir = Path.Combine(buildDir, "modules");
@@ -36,7 +39,7 @@ public static partial class ReferenceWriter
             if (module == "FosRest.Engine" || only is not null && !only.Contains(module, StringComparer.OrdinalIgnoreCase)) continue;
             var assembly = Path.Combine(dir, module + ".PowerShell.dll");
             if (!File.Exists(assembly)) continue;
-            result.Add(new ModuleDocs(module, MamlHelpWriter.Read(assembly, [engine])));
+            result.Add(new ModuleDocs(module, MamlHelpWriter.Read(assembly, [engine]), ModelReader.ReadModule(dir, [engine])));
         }
         return result;
     }
@@ -51,7 +54,7 @@ public static partial class ReferenceWriter
         foreach (var m in modules)
         {
             File.WriteAllText(Path.Combine(referenceDir, m.Module + ".md"), Markdown(m));
-            File.WriteAllText(Path.Combine(referenceDir, m.Module + ".json"), ModuleSurface.From(m.Module, m.Cmdlets).ToJson());
+            File.WriteAllText(Path.Combine(referenceDir, m.Module + ".json"), ModuleSurface.From(m.Module, m.Cmdlets, m.Models).ToJson());
         }
         if (coverageFile is not null && File.Exists(coverageFile))
             File.WriteAllText(Path.Combine(referenceDir, "coverage.md"), File.ReadAllText(coverageFile).ReplaceLineEndings("\n"));
